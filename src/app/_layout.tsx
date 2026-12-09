@@ -1,10 +1,14 @@
 import React, { useEffect } from "react";
-import { ActivityIndicator, View } from "react-native";
+import { View } from "react-native";
 import { Stack, useRouter, useSegments } from "expo-router";
+import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider, initialWindowMetrics } from "react-native-safe-area-context";
 import { AuthProvider, useAuth } from "@/lib/auth-context";
-import { GlassColors, LiquidBackdrop } from "@/components/liquid-glass";
+import { GlassColors } from "@/components/liquid-glass";
+import { LiquidSplashOverlay } from "@/components/splash-overlay";
+
+SplashScreen.preventAutoHideAsync().catch(() => {});
 
 function AuthGate() {
   const { user, isLoading } = useAuth();
@@ -13,48 +17,78 @@ function AuthGate() {
 
   useEffect(() => {
     if (isLoading) return;
-    const inAuthRoute = segments[0] === "login" || segments[0] === "signup";
+    const inAuthRoute =
+      segments[0] === "login" ||
+      segments[0] === "signup" ||
+      segments[0] === "forgot-password";
+    const inOnboarding = segments[0] === "onboarding";
     if (!user && !inAuthRoute) {
       router.replace("/login");
-    } else if (user && inAuthRoute) {
+    } else if (user && user.onboardingCompleted === false && !inOnboarding) {
+      router.replace("/onboarding");
+    } else if (user && user.onboardingCompleted !== false && (inAuthRoute || inOnboarding)) {
       router.replace("/(tabs)");
     }
   }, [user, isLoading, segments, router]);
 
-  if (isLoading) {
-    return (
-      <View
-        style={{
-          flex: 1,
-          backgroundColor: GlassColors.bg,
-          alignItems: "center",
-          justifyContent: "center",
+  return (
+    <View style={{ flex: 1, backgroundColor: GlassColors.bg }}>
+      <Stack
+        screenOptions={{
+          headerShown: false,
+          contentStyle: { backgroundColor: GlassColors.bg },
         }}
       >
-        <LiquidBackdrop />
-        <ActivityIndicator size="large" color={GlassColors.accent} />
-      </View>
-    );
-  }
-
-  return (
-    <Stack
-      screenOptions={{
-        headerShown: false,
-        contentStyle: { backgroundColor: GlassColors.bg },
-      }}
-    >
-      <Stack.Screen name="(tabs)" />
-      <Stack.Screen
-        name="billing"
-        options={{
-          presentation: "modal",
-          animation: "slide_from_bottom",
-        }}
-      />
-      <Stack.Screen name="login" />
-      <Stack.Screen name="signup" />
-    </Stack>
+        <Stack.Screen name="(tabs)" />
+        <Stack.Screen
+          name="billing"
+          options={{
+            presentation: "modal",
+            animation: "slide_from_bottom",
+          }}
+        />
+        <Stack.Screen
+          name="settings"
+          options={{
+            presentation: "modal",
+            animation: "slide_from_bottom",
+          }}
+        />
+        <Stack.Screen
+          name="email-dispatch"
+          options={{
+            presentation: "modal",
+            animation: "slide_from_bottom",
+          }}
+        />
+        <Stack.Screen
+          name="integrations"
+          options={{
+            presentation: "modal",
+            animation: "slide_from_bottom",
+          }}
+        />
+        <Stack.Screen
+          name="team"
+          options={{
+            presentation: "modal",
+            animation: "slide_from_bottom",
+          }}
+        />
+        <Stack.Screen
+          name="projects"
+          options={{
+            presentation: "modal",
+            animation: "slide_from_bottom",
+          }}
+        />
+        <Stack.Screen name="login" />
+        <Stack.Screen name="signup" />
+        <Stack.Screen name="forgot-password" />
+        <Stack.Screen name="onboarding" />
+      </Stack>
+      <LiquidSplashOverlay ready={!isLoading} />
+    </View>
   );
 }
 

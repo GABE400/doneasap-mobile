@@ -2,6 +2,10 @@ import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  KeyboardAvoidingView,
+  Linking,
+  Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -9,8 +13,20 @@ import {
   View,
 } from "react-native";
 import { useRouter } from "expo-router";
-import { ShieldCheck, LogOut, RotateCcw, Sparkles, Check, X } from "lucide-react-native";
+import {
+  ShieldCheck,
+  LogOut,
+  RotateCcw,
+  Sparkles,
+  Check,
+  X,
+  Mail,
+  Trash2,
+  ExternalLink,
+  AlertTriangle,
+} from "lucide-react-native";
 import type { PurchasesOffering, PurchasesPackage } from "react-native-purchases";
+import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import {
   getMobileOfferings,
@@ -22,7 +38,9 @@ import {
   GlassButton,
   GlassCard,
   GlassColors,
+  GlassInput,
   GlassPill,
+  GlassSheet,
   LiquidScreen,
 } from "@/components/liquid-glass";
 
@@ -95,11 +113,16 @@ function formatStoreLabel(store: string | null | undefined): string {
 
 export default function BillingScreen() {
   const router = useRouter();
-  const { user, entitlement, refreshBilling, logout } = useAuth();
+  const { user, entitlement, isOnline, refreshBilling, logout, deleteAccount } = useAuth();
   const [cycle, setCycle] = useState<"monthly" | "annual">("annual");
   const [offering, setOffering] = useState<PurchasesOffering | null>(null);
   const [busyTier, setBusyTier] = useState<string | null>(null);
   const [restoring, setRestoring] = useState(false);
+  const [resendingVerify, setResendingVerify] = useState(false);
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState("");
+  const [deletePassword, setDeletePassword] = useState("");
+  const [deleting, setDeleting] = useState(false);
 
   const isManagedOnWeb =
     entitlement?.hasAccess && entitlement?.billingProvider === "dodo";
@@ -163,6 +186,60 @@ export default function BillingScreen() {
     }
   };
 
+  const handleResendVerification = async () => {
+    if (!isOnline) {
+      Alert.alert("Offline", "Connect to the internet to resend your verification email.");
+      return;
+    }
+    setResendingVerify(true);
+    try {
+      const res = await apiFetch<{ message?: string }>("/api/auth/resend-verification", {
+        method: "POST",
+      });
+      if (!res.ok) {
+        Alert.alert("Could Not Send", res.error || "Please try again in a moment.");
+        return;
+      }
+      Alert.alert(
+        "Verification Email Sent",
+        res.data?.message || `We sent a fresh verification link to ${user?.email}.`
+      );
+    } finally {
+      setResendingVerify(false);
+    }
+  };
+
+  const handleConfirmDeleteAccount = async () => {
+    if (deleteConfirmText.trim().toUpperCase() !== "DELETE") {
+      Alert.alert("Confirmation Required", 'Type "DELETE" in the confirmation box to proceed.');
+      return;
+    }
+    if (!deletePassword.trim()) {
+      Alert.alert("Password Required", "Enter your account password to permanently delete your account.");
+      return;
+    }
+    setDeleting(true);
+    try {
+      const res = await deleteAccount(deletePassword);
+      if (!res.ok) {
+        Alert.alert("Deletion Failed", res.error || "Could not delete account.");
+        return;
+      }
+      setDeleteModalOpen(false);
+      setDeleteConfirmText("");
+      setDeletePassword("");
+      Alert.alert("Account Deleted", "Your DoneAsap account and local data have been permanently removed.");
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const openExternalUrl = (url: string) => {
+    Linking.openURL(url).catch(() => {
+      Alert.alert("Unable to Open Link", `Please visit ${url} in your browser.`);
+    });
+  };
+
   return (
     <LiquidScreen edges={["top", "bottom"]}>
       <ScrollView contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
@@ -179,6 +256,37 @@ export default function BillingScreen() {
             <X size={16} color={GlassColors.text} />
           </GlassPill>
         </View>
+
+        {/* Unverified Email Banner */}
+        {user?.emailVerified === false ? (
+          <GlassCard variant="warning" style={styles.card}>
+            <View style={styles.badgeRow}>
+              <View style={styles.warnOrb}>
+                <Mail size={15} color={GlassColors.warning} />
+              </View>
+              <Text style={styles.warnTitle}>Verify Your Email Address</Text>
+            </View>
+            <Text style={styles.infoText}>
+              Your email ({user.email}) is not verified yet. Check your inbox or spam folder, or send
+              a fresh verification link.
+            </Text>
+            <GlassButton
+              variant="secondary"
+              onPress={handleResendVerification}
+              disabled={resendingVerify}
+              style={{ marginTop: 4 }}
+            >
+              {resendingVerify ? (
+                <ActivityIndicator color={GlassColors.text} />
+              ) : (
+                <>
+                  <Mail size={14} color={GlassColors.text} />
+                  <Text style={styles.secondaryBtnText}>Resend Verification Email</Text>
+                </>
+              )}
+            </GlassButton>
+          </GlassCard>
+        ) : null}
 
         {/* Active Plan Glass Card */}
         <GlassCard style={styles.card}>
@@ -330,11 +438,112 @@ export default function BillingScreen() {
           </View>
         )}
 
-        <GlassButton variant="danger" onPress={logout}>
-          <LogOut size={16} color={GlassColors.danger} />
-          <Text style={styles.logoutText}>Sign Out &amp; Clear Offline Data</Text>
+        {/* Store-Compliant Legal & Auto-Renewal Disclosure */}
+        <GlassCard variant="clear" style={styles.card}>
+          <Text style={styles.legalTitle}>Subscription Terms &amp; Legal</Text>
+          <Text style={styles.legalText}>
+            Subscriptions include a 7-day free trial for eligible new subscribers and automatically
+            renew unless canceled at least 24 hours before the end of the current period. Manage or
+            cancel anytime in your App Store / Google Play account settings (or at doneasap.app for
+            web plans).
+          </Text>
+          <View style={styles.legalLinksRow}>
+            <Pressable
+              onPress={() => openExternalUrl("https://doneasap.app/terms")}
+              style={({ pressed }) => [styles.legalLinkBtn, pressed && { opacity: 0.7 }]}
+            >
+              <Text style={styles.legalLinkText}>Terms of Service</Text>
+              <ExternalLink size={12} color={GlassColors.accent} />
+            </Pressable>
+            <Text style={styles.legalDot}>·</Text>
+            <Pressable
+              onPress={() => openExternalUrl("https://doneasap.app/refund-policy")}
+              style={({ pressed }) => [styles.legalLinkBtn, pressed && { opacity: 0.7 }]}
+            >
+              <Text style={styles.legalLinkText}>Privacy &amp; Refund Policy</Text>
+              <ExternalLink size={12} color={GlassColors.accent} />
+            </Pressable>
+          </View>
+        </GlassCard>
+
+        <GlassButton variant="secondary" onPress={logout}>
+          <LogOut size={16} color={GlassColors.text} />
+          <Text style={styles.secondaryBtnText}>Sign Out &amp; Clear Offline Data</Text>
+        </GlassButton>
+
+        <GlassButton variant="danger" onPress={() => setDeleteModalOpen(true)}>
+          <Trash2 size={16} color={GlassColors.danger} />
+          <Text style={styles.logoutText}>Delete Account Permanently</Text>
         </GlassButton>
       </ScrollView>
+
+      {/* Permanent Account Deletion Modal (App Store & Play Store Required) */}
+      <Modal
+        visible={deleteModalOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => {
+          if (!deleting) setDeleteModalOpen(false);
+        }}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={styles.modalBackdrop}
+        >
+          <GlassSheet>
+            <View style={styles.modalHeader}>
+              <View style={styles.badgeRow}>
+                <AlertTriangle size={18} color={GlassColors.danger} />
+                <Text style={styles.modalTitle}>Delete Account Permanently</Text>
+              </View>
+              <GlassPill
+                onPress={() => !deleting && setDeleteModalOpen(false)}
+                style={styles.closePill}
+              >
+                <X size={16} color={GlassColors.text} />
+              </GlassPill>
+            </View>
+
+            <Text style={styles.legalText}>
+              This permanently removes your DoneAsap login, cancels any linked web subscription, and
+              clears offline data on this device. This action cannot be undone.
+            </Text>
+
+            <View style={{ gap: 10 }}>
+              <Text style={styles.label}>TYPE DELETE TO CONFIRM</Text>
+              <GlassInput
+                value={deleteConfirmText}
+                onChangeText={setDeleteConfirmText}
+                placeholder="DELETE"
+                autoCapitalize="characters"
+              />
+              <Text style={styles.label}>ACCOUNT PASSWORD</Text>
+              <GlassInput
+                value={deletePassword}
+                onChangeText={setDeletePassword}
+                placeholder="Enter your password"
+                secureTextEntry
+              />
+            </View>
+
+            <GlassButton
+              variant="danger"
+              onPress={handleConfirmDeleteAccount}
+              disabled={deleting}
+              style={{ marginTop: 4 }}
+            >
+              {deleting ? (
+                <ActivityIndicator color={GlassColors.danger} />
+              ) : (
+                <>
+                  <Trash2 size={15} color={GlassColors.danger} />
+                  <Text style={styles.logoutText}>Permanently Delete My Account</Text>
+                </>
+              )}
+            </GlassButton>
+          </GlassSheet>
+        </KeyboardAvoidingView>
+      </Modal>
     </LiquidScreen>
   );
 }
@@ -416,4 +625,40 @@ const styles = StyleSheet.create({
   pkgAction: { color: GlassColors.accentDark, fontSize: 13, fontWeight: "800", flexShrink: 1 },
   secondaryBtnText: { color: GlassColors.text, fontSize: 13, fontWeight: "700" },
   logoutText: { color: GlassColors.danger, fontSize: 14, fontWeight: "700" },
+  warnOrb: {
+    width: 30,
+    height: 30,
+    borderRadius: 999,
+    backgroundColor: "rgba(251, 191, 36, 0.16)",
+    borderWidth: 1,
+    borderColor: "rgba(251, 191, 36, 0.35)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  warnTitle: { color: GlassColors.warning, fontSize: 15, fontWeight: "800" },
+  legalTitle: { color: GlassColors.text, fontSize: 13.5, fontWeight: "800" },
+  legalText: { color: GlassColors.textMuted, fontSize: 12, lineHeight: 18 },
+  legalLinksRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 10,
+    marginTop: 4,
+  },
+  legalLinkBtn: { flexDirection: "row", alignItems: "center", gap: 4 },
+  legalLinkText: { color: GlassColors.accent, fontSize: 12.5, fontWeight: "700" },
+  legalDot: { color: GlassColors.textMuted, fontSize: 12 },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(3, 5, 12, 0.72)",
+    justifyContent: "flex-end",
+  },
+  modalHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: 12,
+  },
+  modalTitle: { color: GlassColors.text, fontSize: 16.5, fontWeight: "800" },
+  label: { color: GlassColors.textMuted, fontSize: 10.5, fontWeight: "700", letterSpacing: 0.9 },
 });

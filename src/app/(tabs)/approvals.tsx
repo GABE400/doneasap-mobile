@@ -13,7 +13,17 @@ import {
   Text,
   View,
 } from "react-native";
-import { Sparkles, CheckCircle2, Eye, WifiOff, X, Save, Trash2 } from "lucide-react-native";
+import {
+  Sparkles,
+  CheckCircle2,
+  Eye,
+  WifiOff,
+  X,
+  Save,
+  Trash2,
+  Send,
+  Bot,
+} from "lucide-react-native";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import {
@@ -39,10 +49,29 @@ interface ApprovalItem {
   timestamp: string;
 }
 
+interface WorkspaceAgent {
+  id: string;
+  name: string;
+  role?: string | null;
+  status?: string | null;
+}
+
+interface AgentRunResult {
+  text: string;
+  queuedApprovals?: number;
+  toolsCalled?: string[];
+  modelUsed?: string;
+}
+
 export default function ApprovalsScreen() {
   const bottomPad = useLiquidTabBottomPadding();
   const { isOnline } = useAuth();
   const [items, setItems] = useState<ApprovalItem[]>([]);
+  const [agents, setAgents] = useState<WorkspaceAgent[]>([]);
+  const [selectedAgentId, setSelectedAgentId] = useState<string>("");
+  const [promptText, setPromptText] = useState("");
+  const [runningPrompt, setRunningPrompt] = useState(false);
+  const [lastResult, setLastResult] = useState<AgentRunResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<ApprovalItem | null>(null);
   const [editTitle, setEditTitle] = useState("");
@@ -56,9 +85,15 @@ export default function ApprovalsScreen() {
     }
     setLoading(true);
     try {
-      const res = await apiFetch<{ actions?: ApprovalItem[] }>("/api/agents/approvals");
-      if (res.ok && Array.isArray(res.data?.actions)) {
-        setItems(res.data.actions.filter((a) => a.status === "pending_approval"));
+      const [approvalsRes, agentsRes] = await Promise.all([
+        apiFetch<{ actions?: ApprovalItem[] }>("/api/agents/approvals"),
+        apiFetch<{ agents?: WorkspaceAgent[] }>("/api/agents"),
+      ]);
+      if (approvalsRes.ok && Array.isArray(approvalsRes.data?.actions)) {
+        setItems(approvalsRes.data.actions.filter((a) => a.status === "pending_approval"));
+      }
+      if (agentsRes.ok && Array.isArray(agentsRes.data?.agents)) {
+        setAgents(agentsRes.data.agents);
       }
     } finally {
       setLoading(false);
@@ -68,6 +103,48 @@ export default function ApprovalsScreen() {
   useEffect(() => {
     loadApprovals();
   }, [loadApprovals]);
+
+  const handleRunPrompt = async () => {
+    const trimmed = promptText.trim();
+    if (!trimmed) {
+      Alert.alert("Enter a Prompt", "Tell your DoneAsap AI agent what to draft, research, or check.");
+      return;
+    }
+    if (!isOnline) {
+      Alert.alert("Offline", "Reconnect to run AI agents.");
+      return;
+    }
+    setRunningPrompt(true);
+    try {
+      const res = await apiFetch<{
+        success?: boolean;
+        text?: string;
+        queuedApprovals?: number;
+        toolsCalled?: string[];
+        modelUsed?: string;
+      }>("/api/agents/prompt", {
+        method: "POST",
+        body: JSON.stringify({
+          prompt: trimmed,
+          agentId: selectedAgentId || undefined,
+        }),
+      });
+      if (!res.ok) {
+        Alert.alert("AI Agent Error", res.error || "Could not run prompt.");
+        return;
+      }
+      setLastResult({
+        text: res.data?.text || "Completed.",
+        queuedApprovals: res.data?.queuedApprovals,
+        toolsCalled: res.data?.toolsCalled,
+        modelUsed: res.data?.modelUsed,
+      });
+      setPromptText("");
+      await loadApprovals();
+    } finally {
+      setRunningPrompt(false);
+    }
+  };
 
   const openItem = (item: ApprovalItem) => {
     setSelected(item);
@@ -127,9 +204,9 @@ export default function ApprovalsScreen() {
   return (
     <LiquidScreen edges={["top"]}>
       <View style={styles.header}>
-        <Text style={styles.title}>AI Approval Queue</Text>
+        <Text style={styles.title}>AI Studio &amp; Queue</Text>
         <Text style={styles.subtitle}>
-          Review, edit &amp; approve AI-drafted contracts, emails &amp; quotes
+          Run AI agents &amp; approve drafted contracts, emails &amp; quotes
         </Text>
       </View>
 
@@ -150,8 +227,109 @@ export default function ApprovalsScreen() {
           keyExtractor={(item) => item.id}
           contentContainerStyle={[styles.list, { paddingBottom: bottomPad }]}
           showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
           refreshControl={
             <RefreshControl refreshing={loading} onRefresh={loadApprovals} tintColor={GlassColors.accent} />
+          }
+          ListHeaderComponent={
+            <View style={{ gap: 12, marginBottom: 14 }}>
+              <GlassCard variant="accent" radius={22} style={styles.runnerCard}>
+                <View style={styles.runnerHeader}>
+                  <View style={styles.runnerOrb}>
+                    <Bot size={15} color={GlassColors.accent} />
+                  </View>
+                  <Text style={styles.runnerTitle}>Ask DoneAsap AI Agent</Text>
+                </View>
+
+                {agents.length > 0 ? (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.agentChipsRow}
+                  >
+                    <Pressable
+                      onPress={() => setSelectedAgentId("")}
+                      style={[
+                        styles.agentChip,
+                        !selectedAgentId && styles.agentChipActive,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.agentChipText,
+                          !selectedAgentId && styles.agentChipTextActive,
+                        ]}
+                      >
+                        Auto-Route
+                      </Text>
+                    </Pressable>
+                    {agents.map((ag) => {
+                      const active = selectedAgentId === ag.id;
+                      return (
+                        <Pressable
+                          key={ag.id}
+                          onPress={() => setSelectedAgentId(ag.id)}
+                          style={[styles.agentChip, active && styles.agentChipActive]}
+                        >
+                          <Text
+                            style={[
+                              styles.agentChipText,
+                              active && styles.agentChipTextActive,
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {ag.name}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                ) : null}
+
+                <GlassInput
+                  value={promptText}
+                  onChangeText={setPromptText}
+                  placeholder="e.g. Draft a SOW for Acme Corp worth $4,500 or check overdue invoices..."
+                  multiline
+                  style={{ minHeight: 68, textAlignVertical: "top" }}
+                />
+
+                <GlassButton onPress={handleRunPrompt} disabled={runningPrompt}>
+                  {runningPrompt ? (
+                    <>
+                      <ActivityIndicator color={GlassColors.accentDark} size="small" />
+                      <Text style={styles.approveText}>Running AI Agent...</Text>
+                    </>
+                  ) : (
+                    <>
+                      <Send size={14} color={GlassColors.accentDark} />
+                      <Text style={styles.approveText}>Run AI Agent</Text>
+                    </>
+                  )}
+                </GlassButton>
+
+                {lastResult ? (
+                  <View style={styles.resultBox}>
+                    <View style={styles.resultTop}>
+                      <Text style={styles.resultLabel}>LATEST AI RESPONSE</Text>
+                      <Pressable onPress={() => setLastResult(null)}>
+                        <X size={14} color={GlassColors.textMuted} />
+                      </Pressable>
+                    </View>
+                    <Text style={styles.resultText}>{lastResult.text}</Text>
+                    {lastResult.queuedApprovals && lastResult.queuedApprovals > 0 ? (
+                      <Text style={styles.resultHint}>
+                        +{lastResult.queuedApprovals} draft(s) queued below for your approval
+                      </Text>
+                    ) : null}
+                  </View>
+                ) : null}
+              </GlassCard>
+
+              <Text style={styles.sectionLabel}>
+                PENDING APPROVALS ({items.length})
+              </Text>
+            </View>
           }
           ListEmptyComponent={
             loading ? (
@@ -358,4 +536,51 @@ const styles = StyleSheet.create({
   secondaryText: { color: GlassColors.text, fontSize: 13, fontWeight: "700" },
   dangerText: { color: GlassColors.danger, fontSize: 13, fontWeight: "700" },
   approveText: { color: GlassColors.accentDark, fontSize: 15, fontWeight: "800" },
+  runnerCard: { padding: 15, gap: 10 },
+  runnerHeader: { flexDirection: "row", alignItems: "center", gap: 8 },
+  runnerOrb: {
+    width: 28,
+    height: 28,
+    borderRadius: 999,
+    backgroundColor: "rgba(250, 204, 21, 0.16)",
+    borderWidth: 1,
+    borderColor: "rgba(250, 204, 21, 0.34)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  runnerTitle: { color: GlassColors.text, fontSize: 15, fontWeight: "800" },
+  agentChipsRow: { gap: 6, paddingVertical: 2 },
+  agentChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: "rgba(255, 255, 255, 0.06)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.12)",
+  },
+  agentChipActive: {
+    backgroundColor: GlassColors.accent,
+    borderColor: GlassColors.accent,
+  },
+  agentChipText: { color: GlassColors.textSecondary, fontSize: 11.5, fontWeight: "700" },
+  agentChipTextActive: { color: GlassColors.accentDark, fontWeight: "800" },
+  resultBox: {
+    backgroundColor: "rgba(8, 12, 24, 0.55)",
+    borderRadius: 14,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.1)",
+    gap: 6,
+  },
+  resultTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  resultLabel: { color: GlassColors.accent, fontSize: 10, fontWeight: "800", letterSpacing: 0.8 },
+  resultText: { color: GlassColors.text, fontSize: 12.5, lineHeight: 18 },
+  resultHint: { color: GlassColors.success, fontSize: 11.5, fontWeight: "700" },
+  sectionLabel: {
+    color: GlassColors.textMuted,
+    fontSize: 11,
+    fontWeight: "800",
+    letterSpacing: 0.9,
+    paddingHorizontal: 4,
+  },
 });

@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
 import NetInfo from "@react-native-community/netinfo";
 import { apiFetch, getStoredToken, saveStoredToken } from "./api";
-import { clearLocalUserData, countPendingMutations, getSyncMeta } from "./db";
+import { clearLocalUserData, countPendingMutations, getSyncMeta, setSyncMeta } from "./db";
 import { syncWithServer, type SyncRunSummary } from "./sync";
 import { initRevenueCat } from "./revenuecat";
 
@@ -10,6 +10,8 @@ export interface MobileUser {
   email: string;
   name: string;
   role: string;
+  emailVerified?: boolean;
+  onboardingCompleted?: boolean;
   organizationName?: string | null;
   baseCurrency?: string;
 }
@@ -43,7 +45,9 @@ interface AuthContextValue {
     currency?: string;
   }) => Promise<{ ok: boolean; error?: string }>;
   logout: () => Promise<void>;
+  deleteAccount: (password: string) => Promise<{ ok: boolean; error?: string }>;
   triggerSync: () => Promise<SyncRunSummary | null>;
+  refreshUser: () => Promise<MobileUser | null>;
   refreshBilling: () => Promise<void>;
   refreshLocalCounters: () => Promise<void>;
 }
@@ -70,11 +74,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setSyncVersion((v) => v + 1);
   }, []);
 
+  const refreshUser = useCallback(async (): Promise<MobileUser | null> => {
+    try {
+      const me = await apiFetch<{ user: MobileUser | null }>("/api/auth/me");
+      if (me.ok && me.data?.user) {
+        setUser(me.data.user);
+        await setSyncMeta("cached_user_json", JSON.stringify(me.data.user)).catch(() => {});
+        return me.data.user;
+      }
+    } catch {
+      // Ignore offline error
+    }
+    return null;
+  }, []);
+
   const refreshBilling = useCallback(async () => {
     try {
       const res = await apiFetch<any>("/api/billing/status");
       if (res.ok && res.data) {
-        setEntitlement({
+        const nextEnt: MobileEntitlement = {
           accessMode: res.data.accessMode || "activation_required",
           hasAccess: Boolean(res.data.hasAccess),
           planName: res.data.plan?.name || "Starter",
@@ -83,7 +101,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           revenuecatStore: res.data.subscription?.revenuecatStore || null,
           status: res.data.subscription?.status || null,
           daysRemaining: res.data.subscription?.daysRemaining ?? null,
-        });
+        };
+        setEntitlement(nextEnt);
+        await setSyncMeta("cached_entitlement_json", JSON.stringify(nextEnt)).catch(() => {});
       }
     } catch {
       // Keep cached entitlement when offline
@@ -107,23 +127,50 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [isSyncing, refreshBilling]);
 
-  // Bootstrap existing Bearer token on app launch
+  // Bootstrap existing Bearer token on app launch (supports true offline cold-start via cached SQLite profile)
   useEffect(() => {
     let active = true;
     (async () => {
       try {
         const token = await getStoredToken();
         if (token) {
+          // 1. Immediately hydrate cached user & entitlement from SQLite so Airplane Mode works seamlessly
+          const [cachedUserRaw, cachedEntRaw] = await Promise.all([
+            getSyncMeta("cached_user_json"),
+            getSyncMeta("cached_entitlement_json"),
+          ]);
+          if (active && cachedUserRaw) {
+            try {
+              setUser(JSON.parse(cachedUserRaw) as MobileUser);
+            } catch {
+              // Ignore malformed cache
+            }
+          }
+          if (active && cachedEntRaw) {
+            try {
+              setEntitlement(JSON.parse(cachedEntRaw) as MobileEntitlement);
+            } catch {
+              // Ignore malformed cache
+            }
+          }
+
+          // 2. Refresh live session when online (only invalidate if server explicitly rejects token)
           const me = await apiFetch<{ user: MobileUser | null }>("/api/auth/me");
           if (active && me.ok && me.data?.user) {
             setUser(me.data.user);
+            await setSyncMeta("cached_user_json", JSON.stringify(me.data.user)).catch(() => {});
             initRevenueCat(me.data.user.id).catch(() => {});
             await refreshBilling();
             await triggerSync();
+          } else if (active && (me.status === 401 || (me.ok && me.data?.user === null))) {
+            await saveStoredToken(null);
+            await clearLocalUserData();
+            setUser(null);
+            setEntitlement(null);
           }
         }
       } catch {
-        // Offline boot: keep local data available
+        // Offline boot: keep hydrated SQLite user & local data active
       } finally {
         if (active) {
           await refreshLocalCounters();
@@ -162,6 +209,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     await saveStoredToken(res.data.sessionToken);
     setUser(res.data.user);
+    await setSyncMeta("cached_user_json", JSON.stringify(res.data.user)).catch(() => {});
     initRevenueCat(res.data.user.id).catch(() => {});
     await refreshBilling();
     await triggerSync();
@@ -185,6 +233,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     await saveStoredToken(res.data.sessionToken);
     setUser(res.data.user);
+    await setSyncMeta("cached_user_json", JSON.stringify(res.data.user)).catch(() => {});
     initRevenueCat(res.data.user.id).catch(() => {});
     await refreshBilling();
     await triggerSync();
@@ -205,6 +254,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setLastSyncedAt(null);
   };
 
+  const deleteAccount = async (password: string) => {
+    const res = await apiFetch<{ success?: boolean; error?: string }>("/api/auth/account", {
+      method: "POST",
+      body: JSON.stringify({ password, confirmation: "DELETE" }),
+    });
+    if (!res.ok) {
+      return { ok: false, error: res.error || "Could not delete account." };
+    }
+    await saveStoredToken(null);
+    await clearLocalUserData();
+    setUser(null);
+    setEntitlement(null);
+    setPendingCount(0);
+    setLastSyncedAt(null);
+    return { ok: true };
+  };
+
   return (
     <AuthContext.Provider
       value={{
@@ -219,7 +285,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         login,
         signup,
         logout,
+        deleteAccount,
         triggerSync,
+        refreshUser,
         refreshBilling,
         refreshLocalCounters,
       }}

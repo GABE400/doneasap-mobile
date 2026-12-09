@@ -18,6 +18,11 @@ import {
   Receipt,
   AlertTriangle,
   CreditCard,
+  Settings,
+  Mail,
+  Plug,
+  MessageSquare,
+  FolderKanban,
 } from "lucide-react-native";
 import { useRouter } from "expo-router";
 import { useAuth } from "@/lib/auth-context";
@@ -113,6 +118,12 @@ export default function DashboardScreen() {
             >
               <CreditCard size={13} color={GlassColors.accent} />
               <Text style={styles.accountPillText}>Plan</Text>
+            </GlassPill>
+            <GlassPill
+              onPress={() => router.push("/settings")}
+              style={styles.iconOnlyPill}
+            >
+              <Settings size={14} color={GlassColors.text} />
             </GlassPill>
           </GlassGroup>
         </View>
@@ -237,6 +248,99 @@ export default function DashboardScreen() {
           </View>
         </View>
 
+        {/* Workspace Tools Quick Actions */}
+        <GlassSectionHeader title="Workspace Tools" />
+        <View style={styles.toolsGrid}>
+          <View style={styles.toolsRow}>
+            <Pressable
+              onPress={() => router.push("/team")}
+              style={({ pressed }) => [styles.toolWrap, pressed && { opacity: 0.85 }]}
+            >
+              <GlassCard radius={20} interactive style={styles.toolCard}>
+                <View style={[styles.kpiOrb, { backgroundColor: "rgba(52, 211, 153, 0.16)", borderColor: "rgba(52, 211, 153, 0.34)" }]}>
+                  <MessageSquare size={15} color={GlassColors.success} />
+                </View>
+                <Text style={styles.toolTitle} numberOfLines={1}>
+                  Team &amp; Chat
+                </Text>
+                <Text style={styles.toolSub} numberOfLines={1}>
+                  Channels &amp; Roster
+                </Text>
+              </GlassCard>
+            </Pressable>
+
+            <Pressable
+              onPress={() => router.push("/projects")}
+              style={({ pressed }) => [styles.toolWrap, pressed && { opacity: 0.85 }]}
+            >
+              <GlassCard radius={20} interactive style={styles.toolCard}>
+                <View style={[styles.kpiOrb, { backgroundColor: "rgba(250, 204, 21, 0.16)", borderColor: "rgba(250, 204, 21, 0.34)" }]}>
+                  <FolderKanban size={15} color={GlassColors.accent} />
+                </View>
+                <Text style={styles.toolTitle} numberOfLines={1}>
+                  Projects &amp; Tasks
+                </Text>
+                <Text style={styles.toolSub} numberOfLines={1}>
+                  Deliverables
+                </Text>
+              </GlassCard>
+            </Pressable>
+          </View>
+
+          <View style={styles.toolsRow}>
+            <Pressable
+              onPress={() => router.push("/email-dispatch")}
+              style={({ pressed }) => [styles.toolWrap, pressed && { opacity: 0.85 }]}
+            >
+              <GlassCard radius={20} interactive style={styles.toolCard}>
+                <View style={[styles.kpiOrb, { backgroundColor: "rgba(56, 189, 248, 0.16)", borderColor: "rgba(56, 189, 248, 0.34)" }]}>
+                  <Mail size={15} color={GlassColors.sky} />
+                </View>
+                <Text style={styles.toolTitle} numberOfLines={1}>
+                  Email
+                </Text>
+                <Text style={styles.toolSub} numberOfLines={1}>
+                  Dispatch
+                </Text>
+              </GlassCard>
+            </Pressable>
+
+            <Pressable
+              onPress={() => router.push("/integrations")}
+              style={({ pressed }) => [styles.toolWrap, pressed && { opacity: 0.85 }]}
+            >
+              <GlassCard radius={20} interactive style={styles.toolCard}>
+                <View style={[styles.kpiOrb, { backgroundColor: "rgba(167, 139, 250, 0.16)", borderColor: "rgba(167, 139, 250, 0.34)" }]}>
+                  <Plug size={15} color={GlassColors.violet} />
+                </View>
+                <Text style={styles.toolTitle} numberOfLines={1}>
+                  Composio
+                </Text>
+                <Text style={styles.toolSub} numberOfLines={1}>
+                  App OAuth
+                </Text>
+              </GlassCard>
+            </Pressable>
+
+            <Pressable
+              onPress={() => router.push("/settings")}
+              style={({ pressed }) => [styles.toolWrap, pressed && { opacity: 0.85 }]}
+            >
+              <GlassCard radius={20} interactive style={styles.toolCard}>
+                <View style={[styles.kpiOrb, { backgroundColor: "rgba(250, 204, 21, 0.16)", borderColor: "rgba(250, 204, 21, 0.34)" }]}>
+                  <Settings size={15} color={GlassColors.accent} />
+                </View>
+                <Text style={styles.toolTitle} numberOfLines={1}>
+                  Settings
+                </Text>
+                <Text style={styles.toolSub} numberOfLines={1}>
+                  Brand &amp; Tax
+                </Text>
+              </GlassCard>
+            </Pressable>
+          </View>
+        </View>
+
         {/* Recent Receipts */}
         <GlassSectionHeader title="Recent Sales & Receipts" />
         {recentReceipts.length === 0 ? (
@@ -279,6 +383,13 @@ const styles = StyleSheet.create({
   logo: { width: 114, height: 28 },
   topPills: { flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0 },
   compactPill: { paddingHorizontal: 10, paddingVertical: 6 },
+  iconOnlyPill: { width: 32, height: 32, paddingHorizontal: 0, paddingVertical: 0 },
+  toolsGrid: { gap: 9, marginBottom: 20 },
+  toolsRow: { flexDirection: "row", gap: 9 },
+  toolWrap: { flex: 1, minWidth: 0 },
+  toolCard: { padding: 13, gap: 6 },
+  toolTitle: { color: GlassColors.text, fontSize: 12.5, fontWeight: "800", marginTop: 2 },
+  toolSub: { color: GlassColors.textMuted, fontSize: 10.5, fontWeight: "600" },
   statusText: { fontSize: 11, fontWeight: "700" },
   onlineText: { color: GlassColors.success },
   offlineText: { color: GlassColors.warning },
