@@ -81,8 +81,17 @@ export default function DashboardScreen() {
   return (
     <LiquidScreen edges={["top"]}>
       <ScrollView
+        style={styles.scroll}
         contentContainerStyle={[styles.container, { paddingBottom: bottomPad }]}
         showsVerticalScrollIndicator={false}
+        bounces
+        alwaysBounceVertical
+        overScrollMode="always"
+        decelerationRate="normal"
+        scrollEventThrottle={16}
+        nestedScrollEnabled
+        keyboardDismissMode="on-drag"
+        contentInsetAdjustmentBehavior="automatic"
         refreshControl={
           <RefreshControl
             refreshing={isSyncing}
@@ -90,6 +99,8 @@ export default function DashboardScreen() {
               void triggerSync();
             }}
             tintColor={GlassColors.accent}
+            colors={[GlassColors.accent]}
+            progressBackgroundColor="#0F172A"
           />
         }
       >
@@ -100,7 +111,7 @@ export default function DashboardScreen() {
             style={styles.logo}
             resizeMode="contain"
           />
-          <GlassGroup spacing={8} style={styles.topPills}>
+          <GlassGroup spacing={6} style={styles.topPills}>
             <GlassPill variant={isOnline ? "success" : "warning"} style={styles.compactPill}>
               {isOnline ? (
                 <Wifi size={12} color={GlassColors.success} />
@@ -256,7 +267,7 @@ export default function DashboardScreen() {
               onPress={() => router.push("/team")}
               style={({ pressed }) => [styles.toolWrap, pressed && { opacity: 0.85 }]}
             >
-              <GlassCard radius={20} interactive style={styles.toolCard}>
+              <GlassCard radius={20} style={styles.toolCard}>
                 <View style={[styles.kpiOrb, { backgroundColor: "rgba(52, 211, 153, 0.16)", borderColor: "rgba(52, 211, 153, 0.34)" }]}>
                   <MessageSquare size={15} color={GlassColors.success} />
                 </View>
@@ -273,7 +284,7 @@ export default function DashboardScreen() {
               onPress={() => router.push("/projects")}
               style={({ pressed }) => [styles.toolWrap, pressed && { opacity: 0.85 }]}
             >
-              <GlassCard radius={20} interactive style={styles.toolCard}>
+              <GlassCard radius={20} style={styles.toolCard}>
                 <View style={[styles.kpiOrb, { backgroundColor: "rgba(250, 204, 21, 0.16)", borderColor: "rgba(250, 204, 21, 0.34)" }]}>
                   <FolderKanban size={15} color={GlassColors.accent} />
                 </View>
@@ -292,7 +303,7 @@ export default function DashboardScreen() {
               onPress={() => router.push("/email-dispatch")}
               style={({ pressed }) => [styles.toolWrap, pressed && { opacity: 0.85 }]}
             >
-              <GlassCard radius={20} interactive style={styles.toolCard}>
+              <GlassCard radius={20} style={styles.toolCard}>
                 <View style={[styles.kpiOrb, { backgroundColor: "rgba(56, 189, 248, 0.16)", borderColor: "rgba(56, 189, 248, 0.34)" }]}>
                   <Mail size={15} color={GlassColors.sky} />
                 </View>
@@ -309,7 +320,7 @@ export default function DashboardScreen() {
               onPress={() => router.push("/integrations")}
               style={({ pressed }) => [styles.toolWrap, pressed && { opacity: 0.85 }]}
             >
-              <GlassCard radius={20} interactive style={styles.toolCard}>
+              <GlassCard radius={20} style={styles.toolCard}>
                 <View style={[styles.kpiOrb, { backgroundColor: "rgba(167, 139, 250, 0.16)", borderColor: "rgba(167, 139, 250, 0.34)" }]}>
                   <Plug size={15} color={GlassColors.violet} />
                 </View>
@@ -326,7 +337,7 @@ export default function DashboardScreen() {
               onPress={() => router.push("/settings")}
               style={({ pressed }) => [styles.toolWrap, pressed && { opacity: 0.85 }]}
             >
-              <GlassCard radius={20} interactive style={styles.toolCard}>
+              <GlassCard radius={20} style={styles.toolCard}>
                 <View style={[styles.kpiOrb, { backgroundColor: "rgba(250, 204, 21, 0.16)", borderColor: "rgba(250, 204, 21, 0.34)" }]}>
                   <Settings size={15} color={GlassColors.accent} />
                 </View>
@@ -372,16 +383,17 @@ export default function DashboardScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { paddingHorizontal: 16, paddingTop: 12 },
+  scroll: { flex: 1 },
+  container: { flexGrow: 1, paddingHorizontal: 16, paddingTop: 12 },
   topBar: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    gap: 8,
+    gap: 6,
     marginBottom: 18,
   },
-  logo: { width: 114, height: 28 },
-  topPills: { flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0 },
+  logo: { width: 104, height: 26 },
+  topPills: { flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0 },
   compactPill: { paddingHorizontal: 10, paddingVertical: 6 },
   iconOnlyPill: { width: 32, height: 32, paddingHorizontal: 0, paddingVertical: 0 },
   toolsGrid: { gap: 9, marginBottom: 20 },

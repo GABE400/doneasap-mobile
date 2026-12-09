@@ -48,16 +48,16 @@ export const GlassColors = {
 const WEB_BLUR_STYLE: ViewStyle =
   Platform.OS === "web"
     ? ({
-        backdropFilter: "blur(24px) saturate(180%)",
-        WebkitBackdropFilter: "blur(24px) saturate(180%)",
+        backdropFilter: "blur(12px) saturate(150%)",
+        WebkitBackdropFilter: "blur(12px) saturate(150%)",
       } as unknown as ViewStyle)
     : {};
 
 const WEB_BLUR_STRONG_STYLE: ViewStyle =
   Platform.OS === "web"
     ? ({
-        backdropFilter: "blur(32px) saturate(200%)",
-        WebkitBackdropFilter: "blur(32px) saturate(200%)",
+        backdropFilter: "blur(24px) saturate(180%)",
+        WebkitBackdropFilter: "blur(24px) saturate(180%)",
       } as unknown as ViewStyle)
     : {};
 
@@ -76,10 +76,16 @@ export function useLiquidTabBottomPadding(extra = 16): number {
 /**
  * Soft luminous obsidian ambient canvas that gives Liquid Glass surfaces
  * subtle depth and light refraction across iOS, Android, and Web.
+ * Memoized and GPU-rasterized so scrolling stays at 60/120fps.
  */
-export function LiquidBackdrop() {
+export const LiquidBackdrop = React.memo(function LiquidBackdrop() {
   return (
-    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+    <View
+      pointerEvents="none"
+      renderToHardwareTextureAndroid
+      shouldRasterizeIOS
+      style={StyleSheet.absoluteFill}
+    >
       <Svg width="100%" height="100%" preserveAspectRatio="none">
         <Defs>
           <RadialGradient id="goldGlow" cx="88%" cy="8%" rx="65%" ry="42%">
@@ -105,7 +111,7 @@ export function LiquidBackdrop() {
       </Svg>
     </View>
   );
-}
+});
 
 export function LiquidScreen({
   children,
@@ -251,6 +257,7 @@ export function GlassCard({
     <View
       style={[
         styles.fallbackBase,
+        variant === "elevated" && styles.fallbackElevated,
         variant === "elevated" ? WEB_BLUR_STRONG_STYLE : WEB_BLUR_STYLE,
         getFallbackSurfaceStyle(variant),
         { borderRadius: radius },
@@ -258,7 +265,6 @@ export function GlassCard({
       ]}
       {...rest}
     >
-      <View pointerEvents="none" style={[styles.specularRim, { borderRadius: radius }]} />
       {children}
     </View>
   );
@@ -436,20 +442,15 @@ const styles = StyleSheet.create({
   },
   fallbackBase: {
     borderWidth: 1,
+    borderTopColor: "rgba(255, 255, 255, 0.24)",
     overflow: "hidden",
+  },
+  fallbackElevated: {
     shadowColor: "#000",
     shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.28,
+    shadowOpacity: 0.32,
     shadowRadius: 20,
-    elevation: 4,
-  },
-  specularRim: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    height: 1,
-    backgroundColor: "rgba(255, 255, 255, 0.24)",
+    elevation: 8,
   },
   pillBase: {
     flexDirection: "row",
