@@ -1,0 +1,655 @@
+import { apiFetch } from "./api";
+import {
+  getLocalDb,
+  getSyncMeta,
+  setSyncMeta,
+  type PendingMutationRow,
+} from "./db";
+
+function generateUuid(): string {
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === "x" ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
+export interface SyncRunSummary {
+  pushed: number;
+  pulledClients: number;
+  pulledProducts: number;
+  pulledReceipts: number;
+  pendingRemaining: number;
+  lastSyncedAt: string | null;
+  error?: string;
+}
+
+/**
+ * Enqueues an offline mutation into SQLite AND applies it optimistically
+ * to the local SQLite tables so the user sees instant feedback even with zero signal.
+ */
+export async function enqueueOfflineClientCreate(input: {
+  name: string;
+  contactName?: string;
+  email?: string;
+  phone?: string;
+  country?: string;
+  currency?: string;
+  notes?: string;
+}): Promise<string> {
+  const db = await getLocalDb();
+  const mutationId = `mut_cli_${generateUuid()}`;
+  const tempId = `local_${generateUuid()}`;
+  const now = new Date().toISOString();
+
+  await db.runAsync(
+    `INSERT INTO clients (id, name, contact_name, email, phone, country, currency, tier, notes, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'Standard', ?, ?)`,
+    [
+      tempId,
+      input.name.trim(),
+      input.contactName?.trim() || null,
+      input.email?.trim() || null,
+      input.phone?.trim() || null,
+      input.country?.trim() || "US",
+      (input.currency || "USD").toUpperCase(),
+      input.notes?.trim() || null,
+      now,
+    ]
+  );
+
+  await db.runAsync(
+    `INSERT INTO pending_mutations (client_mutation_id, entity, operation, payload_json, created_at)
+     VALUES (?, 'clients', 'create', ?, ?)`,
+    [mutationId, JSON.stringify({ ...input, localTempId: tempId }), now]
+  );
+
+  return mutationId;
+}
+
+/**
+ * Records a Walk-in POS Sale 100% offline:
+ * 1. Saves local receipt immediately
+ * 2. Atomically decrements local SQLite product stock
+ * 3. Queues an idempotent `pos_sale.create` mutation to sync when online
+ */
+export async function enqueueOfflinePosSale(input: {
+  clientName: string;
+  currency: string;
+  rail: string;
+  items: Array<{ productId: string; description: string; quantity: number; unitPrice: number }>;
+}): Promise<{ mutationId: string; receiptNumber: string; totalAmount: number }> {
+  const db = await getLocalDb();
+  const mutationId = `mut_pos_${generateUuid()}`;
+  const localReceiptId = `local_rcp_${generateUuid()}`;
+  const receiptNumber = `RCP-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
+  const totalAmount = input.items.reduce((sum, i) => sum + i.quantity * i.unitPrice, 0);
+  const now = new Date().toISOString();
+
+  await db.runAsync(
+    `INSERT INTO receipts (id, receipt_number, client_name, amount, currency, rail, status, items_json, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, 'PAID', ?, ?)`,
+    [
+      localReceiptId,
+      receiptNumber,
+      input.clientName || "Walk-in Customer",
+      totalAmount,
+      input.currency.toUpperCase(),
+      input.rail || "Cash / POS",
+      JSON.stringify(input.items),
+      now,
+    ]
+  );
+
+  for (const item of input.items) {
+    await db.runAsync(
+      `UPDATE products
+       SET stock_quantity = MAX(0, stock_quantity - ?), updated_at = ?
+       WHERE id = ? AND track_inventory = 1`,
+      [item.quantity, now, item.productId]
+    );
+  }
+
+  await db.runAsync(
+    `INSERT INTO pending_mutations (client_mutation_id, entity, operation, payload_json, created_at)
+     VALUES (?, 'pos_sale', 'create', ?, ?)`,
+    [
+      mutationId,
+      JSON.stringify({
+        receiptNumber,
+        clientName: input.clientName || "Walk-in Customer",
+        amount: totalAmount,
+        currency: input.currency.toUpperCase(),
+        rail: input.rail || "Cash / POS",
+        items: input.items,
+        localTempId: localReceiptId,
+      }),
+      now,
+    ]
+  );
+
+  return { mutationId, receiptNumber, totalAmount };
+}
+
+export async function enqueueOfflineProductCreate(input: {
+  name: string;
+  sku?: string;
+  unitPrice: number;
+  currency: string;
+  stockQuantity: number;
+  category?: string;
+}): Promise<string> {
+  const db = await getLocalDb();
+  const mutationId = `mut_prd_${generateUuid()}`;
+  const prodId = `PRD-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+  const now = new Date().toISOString();
+
+  await db.runAsync(
+    `INSERT INTO products (
+       id, sku, name, category, unit_price, cost_price, currency,
+       track_inventory, stock_quantity, low_stock_threshold, unit_label, updated_at
+     ) VALUES (?, ?, ?, ?, ?, 0, ?, 1, ?, 5, 'unit', ?)`,
+    [
+      prodId,
+      input.sku?.trim() || null,
+      input.name.trim(),
+      input.category?.trim() || "General",
+      Number(input.unitPrice || 0),
+      input.currency.toUpperCase(),
+      Math.max(0, Math.round(Number(input.stockQuantity || 0))),
+      now,
+    ]
+  );
+
+  await db.runAsync(
+    `INSERT INTO pending_mutations (client_mutation_id, entity, operation, payload_json, created_at)
+     VALUES (?, 'products', 'create', ?, ?)`,
+    [
+      mutationId,
+      JSON.stringify({
+        id: prodId,
+        name: input.name.trim(),
+        sku: input.sku?.trim() || undefined,
+        category: input.category?.trim() || "General",
+        unitPrice: Number(input.unitPrice || 0),
+        currency: input.currency.toUpperCase(),
+        trackInventory: true,
+        stockQuantity: Math.max(0, Math.round(Number(input.stockQuantity || 0))),
+      }),
+      now,
+    ]
+  );
+
+  return prodId;
+}
+
+export async function enqueueOfflineExpenseCreate(input: {
+  vendor: string;
+  category?: string;
+  amount: number;
+  currency: string;
+  notes?: string;
+}): Promise<string> {
+  const db = await getLocalDb();
+  const mutationId = `mut_exp_${generateUuid()}`;
+  const tempId = `local_exp_${generateUuid()}`;
+  const now = new Date().toISOString();
+  const today = now.slice(0, 10);
+
+  await db.runAsync(
+    `INSERT INTO expenses (id, vendor, category, amount, currency, date, notes, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      tempId,
+      input.vendor.trim(),
+      input.category?.trim() || "Operations",
+      Number(input.amount || 0),
+      input.currency.toUpperCase(),
+      today,
+      input.notes?.trim() || null,
+      now,
+    ]
+  );
+
+  await db.runAsync(
+    `INSERT INTO pending_mutations (client_mutation_id, entity, operation, payload_json, created_at)
+     VALUES (?, 'expenses', 'create', ?, ?)`,
+    [
+      mutationId,
+      JSON.stringify({
+        vendor: input.vendor.trim(),
+        category: input.category?.trim() || "Operations",
+        amount: Number(input.amount || 0),
+        currency: input.currency.toUpperCase(),
+        date: today,
+        notes: input.notes?.trim() || undefined,
+        localTempId: tempId,
+      }),
+      now,
+    ]
+  );
+
+  return mutationId;
+}
+
+export async function enqueueOfflineInvoiceCreate(input: {
+  clientName: string;
+  clientEmail?: string;
+  amount: number;
+  currency: string;
+  notes?: string;
+}): Promise<string> {
+  const db = await getLocalDb();
+  const mutationId = `mut_inv_${generateUuid()}`;
+  const tempId = `local_inv_${generateUuid()}`;
+  const invoiceNumber = `INV-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
+  const now = new Date().toISOString();
+  const dueDate = new Date(Date.now() + 14 * 86400000).toISOString();
+
+  await db.runAsync(
+    `INSERT INTO invoices (id, invoice_number, client_name, client_email, amount, amount_paid, currency, status, due_date, notes, updated_at)
+     VALUES (?, ?, ?, ?, ?, 0, ?, 'PENDING', ?, ?, ?)`,
+    [
+      tempId,
+      invoiceNumber,
+      input.clientName.trim(),
+      input.clientEmail?.trim() || null,
+      Number(input.amount || 0),
+      input.currency.toUpperCase(),
+      dueDate,
+      input.notes?.trim() || null,
+      now,
+    ]
+  );
+
+  await db.runAsync(
+    `INSERT INTO pending_mutations (client_mutation_id, entity, operation, payload_json, created_at)
+     VALUES (?, 'invoices', 'create', ?, ?)`,
+    [
+      mutationId,
+      JSON.stringify({
+        invoiceNumber,
+        clientName: input.clientName.trim(),
+        clientEmail: input.clientEmail?.trim() || undefined,
+        amount: Number(input.amount || 0),
+        currency: input.currency.toUpperCase(),
+        dueDate,
+        notes: input.notes?.trim() || undefined,
+        items: [{ description: input.notes?.trim() || "Professional Services", quantity: 1, rate: Number(input.amount || 0), amount: Number(input.amount || 0) }],
+        localTempId: tempId,
+      }),
+      now,
+    ]
+  );
+
+  return invoiceNumber;
+}
+
+export async function enqueueOfflineQuoteCreate(input: {
+  clientName: string;
+  clientEmail?: string;
+  amount: number;
+  currency: string;
+  notes?: string;
+}): Promise<string> {
+  const db = await getLocalDb();
+  const mutationId = `mut_qt_${generateUuid()}`;
+  const tempId = `local_qt_${generateUuid()}`;
+  const quoteNumber = `QT-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
+  const now = new Date().toISOString();
+  const validUntil = new Date(Date.now() + 30 * 86400000).toISOString();
+
+  await db.runAsync(
+    `INSERT INTO quotes (id, quote_number, client_name, client_email, amount, currency, status, valid_until, notes, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, 'DRAFT', ?, ?, ?)`,
+    [
+      tempId,
+      quoteNumber,
+      input.clientName.trim(),
+      input.clientEmail?.trim() || null,
+      Number(input.amount || 0),
+      input.currency.toUpperCase(),
+      validUntil,
+      input.notes?.trim() || null,
+      now,
+    ]
+  );
+
+  await db.runAsync(
+    `INSERT INTO pending_mutations (client_mutation_id, entity, operation, payload_json, created_at)
+     VALUES (?, 'quotes', 'create', ?, ?)`,
+    [
+      mutationId,
+      JSON.stringify({
+        quoteNumber,
+        clientName: input.clientName.trim(),
+        clientEmail: input.clientEmail?.trim() || undefined,
+        amount: Number(input.amount || 0),
+        currency: input.currency.toUpperCase(),
+        validUntil,
+        notes: input.notes?.trim() || undefined,
+        items: [{ description: input.notes?.trim() || "Proposed Scope", quantity: 1, rate: Number(input.amount || 0), amount: Number(input.amount || 0) }],
+        localTempId: tempId,
+      }),
+      now,
+    ]
+  );
+
+  return quoteNumber;
+}
+
+/**
+ * Full bi-directional sync:
+ * 1. Push any queued offline mutations to POST /api/sync/push (idempotent!)
+ * 2. Pull incremental/full updates from GET /api/sync/pull into SQLite
+ */
+export async function syncWithServer(): Promise<SyncRunSummary> {
+  const db = await getLocalDb();
+  let pushed = 0;
+
+  // STEP 1: Push pending offline mutations first
+  const pending = await db.getAllAsync<PendingMutationRow>(
+    `SELECT * FROM pending_mutations ORDER BY created_at ASC LIMIT 50`
+  );
+
+  if (pending.length > 0) {
+    const pushRes = await apiFetch<{
+      serverTime: string;
+      results: Array<{
+        clientMutationId: string;
+        status: "applied" | "duplicate_skipped" | "error";
+        serverId?: string | null;
+        error?: string;
+      }>;
+    }>("/api/sync/push", {
+      method: "POST",
+      body: JSON.stringify({
+        mutations: pending.map((m) => ({
+          clientMutationId: m.client_mutation_id,
+          entity: m.entity,
+          operation: m.operation,
+          payload: JSON.parse(m.payload_json),
+        })),
+      }),
+    });
+
+    if (!pushRes.ok) {
+      const rem = await db.getFirstAsync<{ cnt: number }>(`SELECT COUNT(*) as cnt FROM pending_mutations`);
+      return {
+        pushed: 0,
+        pulledClients: 0,
+        pulledProducts: 0,
+        pulledReceipts: 0,
+        pendingRemaining: rem?.cnt ?? pending.length,
+        lastSyncedAt: await getSyncMeta("last_synced_at"),
+        error: pushRes.error || "Could not push offline changes",
+      };
+    }
+
+    for (const r of pushRes.data.results || []) {
+      const orig = pending.find((p) => p.client_mutation_id === r.clientMutationId);
+      if (r.status === "applied" || r.status === "duplicate_skipped") {
+        pushed += 1;
+        // Remove optimistic local_* temp placeholder so the canonical server UUID replaces it on pull
+        if (orig) {
+          try {
+            const p = JSON.parse(orig.payload_json);
+            if (p.localTempId && orig.entity === "clients") {
+              await db.runAsync(`DELETE FROM clients WHERE id = ?`, [p.localTempId]);
+            }
+            if (p.localTempId && orig.entity === "pos_sale") {
+              await db.runAsync(`DELETE FROM receipts WHERE id = ?`, [p.localTempId]);
+            }
+            if (p.localTempId && orig.entity === "expenses") {
+              await db.runAsync(`DELETE FROM expenses WHERE id = ?`, [p.localTempId]);
+            }
+            if (p.localTempId && orig.entity === "invoices") {
+              await db.runAsync(`DELETE FROM invoices WHERE id = ?`, [p.localTempId]);
+            }
+            if (p.localTempId && orig.entity === "quotes") {
+              await db.runAsync(`DELETE FROM quotes WHERE id = ?`, [p.localTempId]);
+            }
+          } catch {
+            // Non-fatal
+          }
+        }
+        await db.runAsync(
+          `DELETE FROM pending_mutations WHERE client_mutation_id = ?`,
+          [r.clientMutationId]
+        );
+      } else {
+        await db.runAsync(
+          `UPDATE pending_mutations SET last_error = ? WHERE client_mutation_id = ?`,
+          [r.error || "Sync error", r.clientMutationId]
+        );
+      }
+    }
+  }
+
+  // STEP 2: Pull updates from CloudHike Postgres
+  const lastSynced = await getSyncMeta("last_synced_at");
+  const pullPath = lastSynced
+    ? `/api/sync/pull?since=${encodeURIComponent(lastSynced)}`
+    : "/api/sync/pull";
+
+  const pullRes = await apiFetch<{
+    serverTime: string;
+    data: {
+      clients?: any[];
+      products?: any[];
+      receipts?: any[];
+      invoices?: any[];
+      quotes?: any[];
+      expenses?: any[];
+    };
+  }>(pullPath);
+
+  if (!pullRes.ok) {
+    const rem = await db.getFirstAsync<{ cnt: number }>(`SELECT COUNT(*) as cnt FROM pending_mutations`);
+    return {
+      pushed,
+      pulledClients: 0,
+      pulledProducts: 0,
+      pulledReceipts: 0,
+      pendingRemaining: rem?.cnt ?? 0,
+      lastSyncedAt: lastSynced,
+      error: pullRes.error || "Could not pull updates from server",
+    };
+  }
+
+  const clients = pullRes.data.data?.clients || [];
+  const products = pullRes.data.data?.products || [];
+  const receipts = pullRes.data.data?.receipts || [];
+  const invoices = pullRes.data.data?.invoices || [];
+  const quotes = pullRes.data.data?.quotes || [];
+  const expenses = pullRes.data.data?.expenses || [];
+
+  for (const c of clients) {
+    await db.runAsync(
+      `INSERT INTO clients (id, name, contact_name, email, phone, country, currency, tier, notes, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         name = excluded.name,
+         contact_name = excluded.contact_name,
+         email = excluded.email,
+         phone = excluded.phone,
+         country = excluded.country,
+         currency = excluded.currency,
+         tier = excluded.tier,
+         notes = excluded.notes,
+         updated_at = excluded.updated_at`,
+      [
+        String(c.id),
+        String(c.name || ""),
+        c.contact_name ?? null,
+        c.email ?? null,
+        c.phone ?? null,
+        c.country ?? null,
+        c.currency ?? "USD",
+        c.tier ?? "Standard",
+        c.notes ?? null,
+        c.updated_at || c.created_at || null,
+      ]
+    );
+  }
+
+  for (const p of products) {
+    await db.runAsync(
+      `INSERT INTO products (
+         id, sku, name, description, category, unit_price, cost_price, currency,
+         track_inventory, stock_quantity, low_stock_threshold, unit_label, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         sku = excluded.sku,
+         name = excluded.name,
+         description = excluded.description,
+         category = excluded.category,
+         unit_price = excluded.unit_price,
+         cost_price = excluded.cost_price,
+         currency = excluded.currency,
+         track_inventory = excluded.track_inventory,
+         stock_quantity = excluded.stock_quantity,
+         low_stock_threshold = excluded.low_stock_threshold,
+         unit_label = excluded.unit_label,
+         updated_at = excluded.updated_at`,
+      [
+        String(p.id),
+        p.sku ?? null,
+        String(p.name || ""),
+        p.description ?? null,
+        p.category ?? "General",
+        Number(p.unit_price ?? 0),
+        Number(p.cost_price ?? 0),
+        String(p.currency || "USD"),
+        p.track_inventory ? 1 : 0,
+        Number(p.stock_quantity ?? 0),
+        Number(p.low_stock_threshold ?? 5),
+        String(p.unit_label || "unit"),
+        p.updated_at || p.created_at || null,
+      ]
+    );
+  }
+
+  for (const r of receipts) {
+    await db.runAsync(
+      `INSERT INTO receipts (id, receipt_number, client_name, amount, currency, rail, status, items_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         receipt_number = excluded.receipt_number,
+         client_name = excluded.client_name,
+         amount = excluded.amount,
+         currency = excluded.currency,
+         rail = excluded.rail,
+         status = excluded.status,
+         items_json = excluded.items_json`,
+      [
+        String(r.id),
+        String(r.receipt_number || ""),
+        String(r.client_name || "Customer"),
+        Number(r.amount ?? 0),
+        String(r.currency || "USD"),
+        r.rail ?? null,
+        r.status ?? "PAID",
+        typeof r.items === "string" ? r.items : JSON.stringify(r.items || []),
+        r.created_at || new Date().toISOString(),
+      ]
+    );
+  }
+
+  for (const inv of invoices) {
+    await db.runAsync(
+      `INSERT INTO invoices (id, invoice_number, client_name, client_email, amount, amount_paid, currency, status, due_date, notes, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         invoice_number = excluded.invoice_number,
+         client_name = excluded.client_name,
+         client_email = excluded.client_email,
+         amount = excluded.amount,
+         amount_paid = excluded.amount_paid,
+         currency = excluded.currency,
+         status = excluded.status,
+         due_date = excluded.due_date,
+         notes = excluded.notes,
+         updated_at = excluded.updated_at`,
+      [
+        String(inv.id),
+        String(inv.invoice_number || ""),
+        String(inv.client_name || "Client"),
+        inv.client_email ?? null,
+        Number(inv.amount ?? 0),
+        Number(inv.amount_paid ?? 0),
+        String(inv.currency || "USD"),
+        String(inv.status || "PENDING"),
+        inv.due_date ?? null,
+        inv.notes ?? null,
+        inv.updated_at || inv.created_at || null,
+      ]
+    );
+  }
+
+  for (const q of quotes) {
+    await db.runAsync(
+      `INSERT INTO quotes (id, quote_number, client_name, client_email, amount, currency, status, valid_until, notes, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         quote_number = excluded.quote_number,
+         client_name = excluded.client_name,
+         client_email = excluded.client_email,
+         amount = excluded.amount,
+         currency = excluded.currency,
+         status = excluded.status,
+         valid_until = excluded.valid_until,
+         notes = excluded.notes,
+         updated_at = excluded.updated_at`,
+      [
+        String(q.id),
+        String(q.quote_number || ""),
+        String(q.client_name || "Client"),
+        q.client_email ?? null,
+        Number(q.amount ?? 0),
+        String(q.currency || "USD"),
+        String(q.status || "DRAFT"),
+        q.valid_until ?? null,
+        q.notes ?? null,
+        q.updated_at || q.created_at || null,
+      ]
+    );
+  }
+
+  for (const exp of expenses) {
+    await db.runAsync(
+      `INSERT INTO expenses (id, vendor, category, amount, currency, date, notes, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         vendor = excluded.vendor,
+         category = excluded.category,
+         amount = excluded.amount,
+         currency = excluded.currency,
+         date = excluded.date,
+         notes = excluded.notes`,
+      [
+        String(exp.id),
+        String(exp.vendor || "Vendor"),
+        exp.category ?? "Operations",
+        Number(exp.amount ?? 0),
+        String(exp.currency || "USD"),
+        exp.date ?? null,
+        exp.notes ?? null,
+        exp.created_at || new Date().toISOString(),
+      ]
+    );
+  }
+
+  const nextSyncedAt = pullRes.data.serverTime || new Date().toISOString();
+  await setSyncMeta("last_synced_at", nextSyncedAt);
+
+  const rem = await db.getFirstAsync<{ cnt: number }>(`SELECT COUNT(*) as cnt FROM pending_mutations`);
+  return {
+    pushed,
+    pulledClients: clients.length,
+    pulledProducts: products.length,
+    pulledReceipts: receipts.length,
+    pendingRemaining: rem?.cnt ?? 0,
+    lastSyncedAt: nextSyncedAt,
+  };
+}

@@ -1,0 +1,236 @@
+import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
+import NetInfo from "@react-native-community/netinfo";
+import { apiFetch, getStoredToken, saveStoredToken } from "./api";
+import { clearLocalUserData, countPendingMutations, getSyncMeta } from "./db";
+import { syncWithServer, type SyncRunSummary } from "./sync";
+import { initRevenueCat } from "./revenuecat";
+
+export interface MobileUser {
+  id: string;
+  email: string;
+  name: string;
+  role: string;
+  organizationName?: string | null;
+  baseCurrency?: string;
+}
+
+export interface MobileEntitlement {
+  accessMode: "active" | "read_only" | "activation_required";
+  hasAccess: boolean;
+  planName: string;
+  planTier: string;
+  billingProvider: "dodo" | "revenuecat" | "manual" | null;
+  revenuecatStore: string | null;
+  status: string | null;
+  daysRemaining: number | null;
+}
+
+interface AuthContextValue {
+  user: MobileUser | null;
+  entitlement: MobileEntitlement | null;
+  isLoading: boolean;
+  isOnline: boolean;
+  isSyncing: boolean;
+  pendingCount: number;
+  lastSyncedAt: string | null;
+  syncVersion: number;
+  login: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  signup: (params: {
+    name: string;
+    email: string;
+    password: string;
+    companyName?: string;
+    currency?: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  logout: () => Promise<void>;
+  triggerSync: () => Promise<SyncRunSummary | null>;
+  refreshBilling: () => Promise<void>;
+  refreshLocalCounters: () => Promise<void>;
+}
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const [user, setUser] = useState<MobileUser | null>(null);
+  const [entitlement, setEntitlement] = useState<MobileEntitlement | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isOnline, setIsOnline] = useState(true);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [pendingCount, setPendingCount] = useState(0);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [syncVersion, setSyncVersion] = useState(0);
+
+  const refreshLocalCounters = useCallback(async () => {
+    const [cnt, last] = await Promise.all([
+      countPendingMutations(),
+      getSyncMeta("last_synced_at"),
+    ]);
+    setPendingCount(cnt);
+    setLastSyncedAt(last);
+    setSyncVersion((v) => v + 1);
+  }, []);
+
+  const refreshBilling = useCallback(async () => {
+    try {
+      const res = await apiFetch<any>("/api/billing/status");
+      if (res.ok && res.data) {
+        setEntitlement({
+          accessMode: res.data.accessMode || "activation_required",
+          hasAccess: Boolean(res.data.hasAccess),
+          planName: res.data.plan?.name || "Starter",
+          planTier: res.data.plan?.id || "starter",
+          billingProvider: res.data.subscription?.billingProvider || null,
+          revenuecatStore: res.data.subscription?.revenuecatStore || null,
+          status: res.data.subscription?.status || null,
+          daysRemaining: res.data.subscription?.daysRemaining ?? null,
+        });
+      }
+    } catch {
+      // Keep cached entitlement when offline
+    }
+  }, []);
+
+  const triggerSync = useCallback(async (): Promise<SyncRunSummary | null> => {
+    if (isSyncing) return null;
+    setIsSyncing(true);
+    try {
+      const summary = await syncWithServer();
+      setPendingCount(summary.pendingRemaining);
+      setLastSyncedAt(summary.lastSyncedAt);
+      setSyncVersion((v) => v + 1);
+      await refreshBilling();
+      return summary;
+    } catch {
+      return null;
+    } finally {
+      setIsSyncing(false);
+    }
+  }, [isSyncing, refreshBilling]);
+
+  // Bootstrap existing Bearer token on app launch
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const token = await getStoredToken();
+        if (token) {
+          const me = await apiFetch<{ user: MobileUser | null }>("/api/auth/me");
+          if (active && me.ok && me.data?.user) {
+            setUser(me.data.user);
+            initRevenueCat(me.data.user.id).catch(() => {});
+            await refreshBilling();
+            await triggerSync();
+          }
+        }
+      } catch {
+        // Offline boot: keep local data available
+      } finally {
+        if (active) {
+          await refreshLocalCounters();
+          setIsLoading(false);
+        }
+      }
+    })();
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Auto-sync whenever network connectivity returns
+  useEffect(() => {
+    const unsub = NetInfo.addEventListener((state) => {
+      const connected = Boolean(state.isConnected && state.isInternetReachable !== false);
+      setIsOnline((prev) => {
+        if (!prev && connected && user) {
+          triggerSync().catch(() => {});
+        }
+        return connected;
+      });
+    });
+    return () => unsub();
+  }, [user, triggerSync]);
+
+  const login = async (email: string, password: string) => {
+    const res = await apiFetch<{ user: MobileUser; sessionToken?: string }>("/api/auth/login", {
+      method: "POST",
+      skipAuth: true,
+      body: JSON.stringify({ email, password, client: "mobile" }),
+    });
+    if (!res.ok || !res.data.sessionToken) {
+      return { ok: false, error: res.error || "Sign in failed." };
+    }
+    await saveStoredToken(res.data.sessionToken);
+    setUser(res.data.user);
+    initRevenueCat(res.data.user.id).catch(() => {});
+    await refreshBilling();
+    await triggerSync();
+    return { ok: true };
+  };
+
+  const signup = async (params: {
+    name: string;
+    email: string;
+    password: string;
+    companyName?: string;
+    currency?: string;
+  }) => {
+    const res = await apiFetch<{ user: MobileUser; sessionToken?: string }>("/api/auth/signup", {
+      method: "POST",
+      skipAuth: true,
+      body: JSON.stringify({ ...params, client: "mobile" }),
+    });
+    if (!res.ok || !res.data.sessionToken) {
+      return { ok: false, error: res.error || "Sign up failed." };
+    }
+    await saveStoredToken(res.data.sessionToken);
+    setUser(res.data.user);
+    initRevenueCat(res.data.user.id).catch(() => {});
+    await refreshBilling();
+    await triggerSync();
+    return { ok: true };
+  };
+
+  const logout = async () => {
+    try {
+      await apiFetch("/api/auth/logout", { method: "POST" });
+    } catch {
+      // Ignore offline logout error
+    }
+    await saveStoredToken(null);
+    await clearLocalUserData();
+    setUser(null);
+    setEntitlement(null);
+    setPendingCount(0);
+    setLastSyncedAt(null);
+  };
+
+  return (
+    <AuthContext.Provider
+      value={{
+        user,
+        entitlement,
+        isLoading,
+        isOnline,
+        isSyncing,
+        pendingCount,
+        lastSyncedAt,
+        syncVersion,
+        login,
+        signup,
+        logout,
+        triggerSync,
+        refreshBilling,
+        refreshLocalCounters,
+      }}
+    >
+      {children}
+    </AuthContext.Provider>
+  );
+}
+
+export function useAuth(): AuthContextValue {
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error("useAuth must be used inside AuthProvider");
+  return ctx;
+}
