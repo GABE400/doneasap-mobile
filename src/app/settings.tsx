@@ -20,6 +20,9 @@ import {
   CreditCard,
   Plug,
   Mail,
+  User,
+  Lock,
+  LogOut,
 } from "lucide-react-native";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
@@ -46,17 +49,43 @@ interface OrgBranding {
   default_tax_rate?: number;
 }
 
+interface UserProfile {
+  name?: string;
+  email?: string;
+  jobTitle?: string;
+  department?: string;
+  phone?: string;
+  birthday?: string;
+  orgRole?: string;
+}
+
 export default function SettingsScreen() {
   const router = useRouter();
-  const { isOnline, refreshBilling } = useAuth();
+  const { user, isOnline, refreshUser, refreshBilling, logout } = useAuth();
+  const [section, setSection] = useState<"profile" | "workspace">("profile");
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [savingPassword, setSavingPassword] = useState(false);
+  const [savingWorkspace, setSavingWorkspace] = useState(false);
 
-  const [name, setName] = useState("");
+  // Profile fields
+  const [fullName, setFullName] = useState(user?.name || "");
+  const [jobTitle, setJobTitle] = useState("");
+  const [department, setDepartment] = useState("");
+  const [phone, setPhone] = useState("");
+  const [birthday, setBirthday] = useState("");
+  const [orgRole, setOrgRole] = useState(user?.role || "owner");
+
+  // Password fields
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+
+  // Workspace fields
+  const [companyName, setCompanyName] = useState(user?.organizationName || "");
   const [website, setWebsite] = useState("");
   const [country, setCountry] = useState("");
   const [address, setAddress] = useState("");
-  const [baseCurrency, setBaseCurrency] = useState("USD");
+  const [baseCurrency, setBaseCurrency] = useState((user?.baseCurrency || "USD").toUpperCase());
   const [taxIdLabel, setTaxIdLabel] = useState("TPIN / Tax ID");
   const [taxId, setTaxId] = useState("");
   const [defaultTaxRate, setDefaultTaxRate] = useState("0");
@@ -69,10 +98,22 @@ export default function SettingsScreen() {
     }
     setLoading(true);
     try {
-      const res = await apiFetch<{ organization?: OrgBranding }>("/api/settings/branding");
-      if (res.ok && res.data?.organization) {
-        const org = res.data.organization;
-        setName(org.name || "");
+      const [profRes, orgRes] = await Promise.all([
+        apiFetch<{ profile?: UserProfile }>("/api/auth/profile"),
+        apiFetch<{ organization?: OrgBranding }>("/api/settings/branding"),
+      ]);
+      if (profRes.ok && profRes.data?.profile) {
+        const p = profRes.data.profile;
+        setFullName(p.name || user?.name || "");
+        setJobTitle(p.jobTitle || "");
+        setDepartment(p.department || "");
+        setPhone(p.phone || "");
+        setBirthday(p.birthday || "");
+        setOrgRole(p.orgRole || user?.role || "owner");
+      }
+      if (orgRes.ok && orgRes.data?.organization) {
+        const org = orgRes.data.organization;
+        setCompanyName(org.name || "");
         setWebsite(org.website || "");
         setCountry(org.country || "");
         setAddress(org.address || "");
@@ -85,28 +126,87 @@ export default function SettingsScreen() {
     } finally {
       setLoading(false);
     }
-  }, [isOnline]);
+  }, [isOnline, user?.name, user?.role]);
 
   useEffect(() => {
     loadSettings();
   }, [loadSettings]);
 
-  const handleSave = async () => {
+  const handleSaveProfile = async () => {
     if (!isOnline) {
-      Alert.alert("Offline", "Reconnect to the internet to update workspace settings.");
+      Alert.alert("Offline", "Reconnect to update your profile.");
       return;
     }
-    if (!name.trim()) {
+    if (!fullName.trim()) {
+      Alert.alert("Name Required", "Please enter your full name.");
+      return;
+    }
+    setSavingProfile(true);
+    try {
+      const res = await apiFetch("/api/auth/profile", {
+        method: "PATCH",
+        body: JSON.stringify({
+          name: fullName.trim(),
+          jobTitle: jobTitle.trim(),
+          department: department.trim(),
+          phone: phone.trim(),
+          birthday: birthday.trim() || null,
+        }),
+      });
+      if (!res.ok) {
+        Alert.alert("Save Failed", res.error || "Could not update profile.");
+        return;
+      }
+      await refreshUser();
+      Alert.alert("Profile Updated", "Your personal profile has been saved.");
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleChangePassword = async () => {
+    if (!isOnline) {
+      Alert.alert("Offline", "Reconnect to change your password.");
+      return;
+    }
+    if (!currentPassword || newPassword.length < 8) {
+      Alert.alert("Invalid Password", "Enter your current password and a new password (8+ chars).");
+      return;
+    }
+    setSavingPassword(true);
+    try {
+      const res = await apiFetch<{ message?: string }>("/api/auth/change-password", {
+        method: "POST",
+        body: JSON.stringify({ currentPassword, newPassword }),
+      });
+      if (!res.ok) {
+        Alert.alert("Password Error", res.error || "Could not update password.");
+        return;
+      }
+      setCurrentPassword("");
+      setNewPassword("");
+      Alert.alert("Password Updated", res.data?.message || "Your password was updated.");
+    } finally {
+      setSavingPassword(false);
+    }
+  };
+
+  const handleSaveWorkspace = async () => {
+    if (!isOnline) {
+      Alert.alert("Offline", "Reconnect to update workspace settings.");
+      return;
+    }
+    if (!companyName.trim()) {
       Alert.alert("Business Name Required", "Please enter your workspace or company name.");
       return;
     }
     const parsedTax = Number(defaultTaxRate.replace(/[^0-9.]/g, ""));
-    setSaving(true);
+    setSavingWorkspace(true);
     try {
       const res = await apiFetch("/api/settings/branding", {
         method: "PATCH",
         body: JSON.stringify({
-          name: name.trim(),
+          name: companyName.trim(),
           website: website.trim(),
           country: country.trim(),
           address: address.trim(),
@@ -121,12 +221,36 @@ export default function SettingsScreen() {
         Alert.alert("Save Failed", res.error || "Could not update workspace settings.");
         return;
       }
-      await refreshBilling().catch(() => {});
+      await Promise.all([refreshUser(), refreshBilling()]).catch(() => {});
       Alert.alert("Settings Saved", "Your workspace branding, currency, and tax profile are updated.");
     } finally {
-      setSaving(false);
+      setSavingWorkspace(false);
     }
   };
+
+  const handleConfirmLogout = () => {
+    Alert.alert(
+      "Sign Out of DoneAsap?",
+      "This will sign you out and clear cached offline records on this device.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Sign Out",
+          style: "destructive",
+          onPress: () => {
+            void logout();
+          },
+        },
+      ]
+    );
+  };
+
+  const initials = (fullName || user?.email || "DA")
+    .split(/\s+/)
+    .map((p) => p[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
 
   return (
     <LiquidScreen edges={["top", "bottom"]}>
@@ -142,10 +266,10 @@ export default function SettingsScreen() {
           <View style={styles.topRow}>
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={styles.title} numberOfLines={1}>
-                Workspace Settings
+                Profile &amp; Settings
               </Text>
               <Text style={styles.subtitle} numberOfLines={1}>
-                Branding, Base Currency, Tax Profile &amp; Links
+                {user?.email}
               </Text>
             </View>
             <GlassPill onPress={() => router.back()} style={styles.closePill}>
@@ -153,42 +277,197 @@ export default function SettingsScreen() {
             </GlassPill>
           </View>
 
+          {/* Profile / Workspace Switcher */}
+          <GlassCard radius={999} style={styles.segmentRow}>
+            <Pressable
+              onPress={() => setSection("profile")}
+              style={[styles.segmentBtn, section === "profile" && styles.segmentBtnActive]}
+            >
+              <User
+                size={13}
+                color={section === "profile" ? GlassColors.accentDark : GlassColors.textSecondary}
+              />
+              <Text
+                style={[styles.segmentText, section === "profile" && styles.segmentTextActive]}
+              >
+                My Profile
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => setSection("workspace")}
+              style={[styles.segmentBtn, section === "workspace" && styles.segmentBtnActive]}
+            >
+              <Building2
+                size={13}
+                color={section === "workspace" ? GlassColors.accentDark : GlassColors.textSecondary}
+              />
+              <Text
+                style={[styles.segmentText, section === "workspace" && styles.segmentTextActive]}
+              >
+                Workspace &amp; Tax
+              </Text>
+            </Pressable>
+          </GlassCard>
+
           {/* Quick Links to Connected Modules */}
           <View style={styles.quickRow}>
             <GlassPill
               variant="accent"
+              onPress={() => router.push("/billing")}
+              style={styles.quickPill}
+            >
+              <CreditCard size={13} color={GlassColors.accent} />
+              <Text style={styles.quickPillText}>Plan &amp; Billing</Text>
+            </GlassPill>
+            <GlassPill
               onPress={() => router.push("/integrations")}
               style={styles.quickPill}
             >
-              <Plug size={13} color={GlassColors.accent} />
-              <Text style={styles.quickPillText}>Composio Apps</Text>
+              <Plug size={13} color={GlassColors.violet} />
+              <Text style={[styles.quickPillText, { color: GlassColors.text }]}>Composio</Text>
             </GlassPill>
             <GlassPill
               onPress={() => router.push("/email-dispatch")}
               style={styles.quickPill}
             >
               <Mail size={13} color={GlassColors.sky} />
-              <Text style={[styles.quickPillText, { color: GlassColors.text }]}>Email Dispatch</Text>
-            </GlassPill>
-            <GlassPill
-              onPress={() => router.push("/billing")}
-              style={styles.quickPill}
-            >
-              <CreditCard size={13} color={GlassColors.success} />
-              <Text style={[styles.quickPillText, { color: GlassColors.text }]}>Billing</Text>
+              <Text style={[styles.quickPillText, { color: GlassColors.text }]}>Email</Text>
             </GlassPill>
           </View>
 
           {!isOnline ? (
             <GlassCard variant="warning" style={styles.offlineCard}>
               <WifiOff size={22} color={GlassColors.warning} />
-              <Text style={styles.offlineTitle}>Internet Required</Text>
+              <Text style={styles.offlineTitle}>Offline Mode</Text>
               <Text style={styles.offlineText}>
-                Reconnect to view or update your DoneAsap workspace branding and tax settings.
+                Reconnect to edit profile or workspace settings. You can still sign out below.
               </Text>
             </GlassCard>
           ) : loading ? (
-            <ActivityIndicator color={GlassColors.accent} style={{ marginTop: 40 }} />
+            <ActivityIndicator color={GlassColors.accent} style={{ marginTop: 32 }} />
+          ) : section === "profile" ? (
+            <>
+              {/* Profile Identity Banner */}
+              <GlassCard style={styles.identityCard}>
+                <View style={styles.avatarOrb}>
+                  <Text style={styles.avatarText}>{initials}</Text>
+                </View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={styles.identityName} numberOfLines={1}>
+                    {fullName || "DoneAsap User"}
+                  </Text>
+                  <Text style={styles.identityMeta} numberOfLines={1}>
+                    {user?.email}
+                  </Text>
+                </View>
+                <View style={styles.roleBadge}>
+                  <Text style={styles.roleText}>{String(orgRole || "owner").toUpperCase()}</Text>
+                </View>
+              </GlassCard>
+
+              {/* Personal Profile Form */}
+              <GlassCard style={styles.card}>
+                <View style={styles.cardHeader}>
+                  <View style={styles.iconOrb}>
+                    <User size={15} color={GlassColors.accent} />
+                  </View>
+                  <Text style={styles.cardTitle}>Personal Profile</Text>
+                </View>
+
+                <Text style={styles.label}>FULL NAME *</Text>
+                <GlassInput
+                  value={fullName}
+                  onChangeText={setFullName}
+                  placeholder="Your full name"
+                />
+
+                <Text style={styles.label}>JOB TITLE</Text>
+                <GlassInput
+                  value={jobTitle}
+                  onChangeText={setJobTitle}
+                  placeholder="e.g. Founder & CEO"
+                />
+
+                <Text style={styles.label}>DEPARTMENT</Text>
+                <GlassInput
+                  value={department}
+                  onChangeText={setDepartment}
+                  placeholder="e.g. Executive, Sales, Operations"
+                />
+
+                <Text style={styles.label}>WORK PHONE</Text>
+                <GlassInput
+                  value={phone}
+                  onChangeText={setPhone}
+                  placeholder="+260 97 ..."
+                  keyboardType="phone-pad"
+                />
+
+                <Text style={styles.label}>BIRTHDAY (YYYY-MM-DD)</Text>
+                <GlassInput
+                  value={birthday}
+                  onChangeText={setBirthday}
+                  placeholder="1995-06-15"
+                />
+
+                <GlassButton
+                  onPress={handleSaveProfile}
+                  disabled={savingProfile}
+                  style={{ marginTop: 6 }}
+                >
+                  {savingProfile ? (
+                    <ActivityIndicator color={GlassColors.accentDark} />
+                  ) : (
+                    <>
+                      <Save size={15} color={GlassColors.accentDark} />
+                      <Text style={styles.saveText}>Save Profile</Text>
+                    </>
+                  )}
+                </GlassButton>
+              </GlassCard>
+
+              {/* Change Password Card */}
+              <GlassCard style={styles.card}>
+                <View style={styles.cardHeader}>
+                  <View style={styles.iconOrb}>
+                    <Lock size={15} color={GlassColors.accent} />
+                  </View>
+                  <Text style={styles.cardTitle}>Change Password</Text>
+                </View>
+
+                <Text style={styles.label}>CURRENT PASSWORD</Text>
+                <GlassInput
+                  value={currentPassword}
+                  onChangeText={setCurrentPassword}
+                  placeholder="Enter current password"
+                  secureTextEntry
+                />
+
+                <Text style={styles.label}>NEW PASSWORD (8+ CHARACTERS)</Text>
+                <GlassInput
+                  value={newPassword}
+                  onChangeText={setNewPassword}
+                  placeholder="Enter new password"
+                  secureTextEntry
+                />
+
+                <GlassButton
+                  variant="secondary"
+                  onPress={handleChangePassword}
+                  disabled={savingPassword}
+                  style={{ marginTop: 4 }}
+                >
+                  {savingPassword ? (
+                    <ActivityIndicator color={GlassColors.text} />
+                  ) : (
+                    <>
+                      <Lock size={14} color={GlassColors.text} />
+                      <Text style={styles.secondaryBtnText}>Update Password</Text>
+                    </>
+                  )}
+                </GlassButton>
+              </GlassCard>
+            </>
           ) : (
             <>
               <GlassCard style={styles.card}>
@@ -201,8 +480,8 @@ export default function SettingsScreen() {
 
                 <Text style={styles.label}>COMPANY / WORKSPACE NAME *</Text>
                 <GlassInput
-                  value={name}
-                  onChangeText={setName}
+                  value={companyName}
+                  onChangeText={setCompanyName}
                   placeholder="DoneAsap Agency Ltd"
                 />
 
@@ -292,20 +571,30 @@ export default function SettingsScreen() {
                   placeholder="16"
                   keyboardType="decimal-pad"
                 />
-              </GlassCard>
 
-              <GlassButton onPress={handleSave} disabled={saving}>
-                {saving ? (
-                  <ActivityIndicator color={GlassColors.accentDark} />
-                ) : (
-                  <>
-                    <Save size={15} color={GlassColors.accentDark} />
-                    <Text style={styles.saveText}>Save Workspace Settings</Text>
-                  </>
-                )}
-              </GlassButton>
+                <GlassButton
+                  onPress={handleSaveWorkspace}
+                  disabled={savingWorkspace}
+                  style={{ marginTop: 6 }}
+                >
+                  {savingWorkspace ? (
+                    <ActivityIndicator color={GlassColors.accentDark} />
+                  ) : (
+                    <>
+                      <Save size={15} color={GlassColors.accentDark} />
+                      <Text style={styles.saveText}>Save Workspace Settings</Text>
+                    </>
+                  )}
+                </GlassButton>
+              </GlassCard>
             </>
           )}
+
+          {/* Always-Accessible Sign Out Button */}
+          <GlassButton variant="danger" onPress={handleConfirmLogout}>
+            <LogOut size={16} color={GlassColors.danger} />
+            <Text style={styles.logoutText}>Sign Out &amp; Clear Offline Data</Text>
+          </GlassButton>
         </ScrollView>
       </KeyboardAvoidingView>
     </LiquidScreen>
@@ -323,12 +612,53 @@ const styles = StyleSheet.create({
   title: { color: GlassColors.text, fontSize: 24, fontWeight: "800", letterSpacing: -0.4 },
   subtitle: { color: GlassColors.textSecondary, fontSize: 12.5, marginTop: 2 },
   closePill: { width: 36, height: 36, paddingHorizontal: 0, paddingVertical: 0 },
+  segmentRow: { flexDirection: "row", padding: 4, gap: 6 },
+  segmentBtn: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingVertical: 9,
+    borderRadius: 999,
+  },
+  segmentBtnActive: { backgroundColor: GlassColors.accent },
+  segmentText: { color: GlassColors.textSecondary, fontSize: 12.5, fontWeight: "700" },
+  segmentTextActive: { color: GlassColors.accentDark, fontWeight: "800" },
   quickRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   quickPill: { paddingHorizontal: 12, paddingVertical: 8 },
   quickPillText: { color: GlassColors.accent, fontSize: 12, fontWeight: "700" },
   offlineCard: { padding: 22, alignItems: "center", gap: 8 },
   offlineTitle: { color: GlassColors.warning, fontSize: 15, fontWeight: "800" },
   offlineText: { color: GlassColors.textSecondary, fontSize: 12.5, textAlign: "center", lineHeight: 18 },
+  identityCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    padding: 15,
+  },
+  avatarOrb: {
+    width: 44,
+    height: 44,
+    borderRadius: 999,
+    backgroundColor: "rgba(250, 204, 21, 0.18)",
+    borderWidth: 1,
+    borderColor: "rgba(250, 204, 21, 0.4)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  avatarText: { color: GlassColors.accent, fontSize: 15, fontWeight: "800" },
+  identityName: { color: GlassColors.text, fontSize: 15.5, fontWeight: "800" },
+  identityMeta: { color: GlassColors.textMuted, fontSize: 11.5, marginTop: 2 },
+  roleBadge: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: "rgba(52, 211, 153, 0.15)",
+    borderWidth: 1,
+    borderColor: "rgba(52, 211, 153, 0.35)",
+  },
+  roleText: { color: GlassColors.success, fontSize: 10, fontWeight: "800" },
   card: { padding: 16, gap: 10 },
   cardHeader: { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 2 },
   iconOrb: {
@@ -370,4 +700,6 @@ const styles = StyleSheet.create({
   switchTitle: { color: GlassColors.text, fontSize: 14, fontWeight: "700" },
   switchSub: { color: GlassColors.textMuted, fontSize: 11.5, marginTop: 2 },
   saveText: { color: GlassColors.accentDark, fontSize: 15, fontWeight: "800" },
+  secondaryBtnText: { color: GlassColors.text, fontSize: 14, fontWeight: "700" },
+  logoutText: { color: GlassColors.danger, fontSize: 14, fontWeight: "700" },
 });
