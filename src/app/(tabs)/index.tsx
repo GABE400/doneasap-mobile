@@ -4,13 +4,21 @@ import {
   Image,
   Pressable,
   RefreshControl,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from "react-native";
-import { RefreshCw, Wifi, WifiOff, Package, Users, Receipt, AlertTriangle, CreditCard } from "lucide-react-native";
+import {
+  RefreshCw,
+  Wifi,
+  WifiOff,
+  Package,
+  Users,
+  Receipt,
+  AlertTriangle,
+  CreditCard,
+} from "lucide-react-native";
 import { useRouter } from "expo-router";
 import { useAuth } from "@/lib/auth-context";
 import {
@@ -19,9 +27,19 @@ import {
   listLocalReceipts,
   type LocalReceipt,
 } from "@/lib/db";
+import {
+  GlassCard,
+  GlassColors,
+  GlassGroup,
+  GlassPill,
+  GlassSectionHeader,
+  LiquidScreen,
+  useLiquidTabBottomPadding,
+} from "@/components/liquid-glass";
 
 export default function DashboardScreen() {
   const router = useRouter();
+  const bottomPad = useLiquidTabBottomPadding();
   const { user, isOnline, isSyncing, pendingCount, lastSyncedAt, syncVersion, triggerSync } =
     useAuth();
   const [clientCount, setClientCount] = useState(0);
@@ -56,61 +74,63 @@ export default function DashboardScreen() {
   const currency = user?.baseCurrency || "USD";
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <LiquidScreen edges={["top"]}>
       <ScrollView
-        contentContainerStyle={styles.container}
+        contentContainerStyle={[styles.container, { paddingBottom: bottomPad }]}
+        showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl
             refreshing={isSyncing}
             onRefresh={() => {
               void triggerSync();
             }}
-            tintColor="#FACC15"
+            tintColor={GlassColors.accent}
           />
         }
       >
-        {/* Header */}
+        {/* Top Bar */}
         <View style={styles.topBar}>
           <Image
             source={require("@/assets/images/logo-dark.png")}
             style={styles.logo}
             resizeMode="contain"
           />
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-            <View style={[styles.statusPill, isOnline ? styles.onlinePill : styles.offlinePill]}>
+          <GlassGroup spacing={8} style={styles.topPills}>
+            <GlassPill variant={isOnline ? "success" : "warning"} style={styles.compactPill}>
               {isOnline ? (
-                <Wifi size={12} color="#34D399" />
+                <Wifi size={12} color={GlassColors.success} />
               ) : (
-                <WifiOff size={12} color="#FBBF24" />
+                <WifiOff size={12} color={GlassColors.warning} />
               )}
               <Text style={[styles.statusText, isOnline ? styles.onlineText : styles.offlineText]}>
                 {isOnline ? "Online" : "Offline"}
               </Text>
-            </View>
-            <Pressable
-              onPress={() => router.push("/(tabs)/billing")}
-              style={styles.accountPill}
+            </GlassPill>
+            <GlassPill
+              variant="accent"
+              onPress={() => router.push("/billing")}
+              style={styles.compactPill}
             >
-              <CreditCard size={13} color="#FACC15" />
+              <CreditCard size={13} color={GlassColors.accent} />
               <Text style={styles.accountPillText}>Plan</Text>
-            </Pressable>
-          </View>
+            </GlassPill>
+          </GlassGroup>
         </View>
 
         <Text style={styles.greeting}>
           Welcome back, {user?.name?.split(" ")[0] || "Founder"}
         </Text>
         <Text style={styles.orgSub}>
-          {user?.organizationName || "DoneAsap Workspace"} · Local SQLite Active
+          {user?.organizationName || "DoneAsap Workspace"} · Offline Ready
         </Text>
 
         {/* Sync Banner */}
-        <View style={styles.syncCard}>
-          <View style={{ flex: 1 }}>
+        <GlassCard style={styles.syncCard}>
+          <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={styles.syncTitle}>
               {pendingCount > 0
                 ? `${pendingCount} offline change${pendingCount === 1 ? "" : "s"} queued`
-                : "All data synced with CloudHike"}
+                : "All data synced with DoneAsap"}
             </Text>
             <Text style={styles.syncMeta}>
               {lastSyncedAt
@@ -123,175 +143,220 @@ export default function DashboardScreen() {
             disabled={isSyncing || !isOnline}
             style={({ pressed }) => [
               styles.syncBtn,
-              (pressed || isSyncing || !isOnline) && { opacity: 0.6 },
+              (pressed || isSyncing || !isOnline) && { opacity: 0.65 },
             ]}
           >
             {isSyncing ? (
-              <ActivityIndicator size="small" color="#040508" />
+              <ActivityIndicator size="small" color={GlassColors.accentDark} />
             ) : (
-              <RefreshCw size={14} color="#040508" />
+              <RefreshCw size={13} color={GlassColors.accentDark} />
             )}
-            <Text style={styles.syncBtnText}>{isSyncing ? "Syncing" : "Sync Now"}</Text>
+            <Text style={styles.syncBtnText}>{isSyncing ? "Syncing" : "Sync"}</Text>
           </Pressable>
-        </View>
+        </GlassCard>
 
         {/* KPI Grid */}
         <View style={styles.grid}>
-          <View style={styles.kpiCard}>
-            <Receipt size={18} color="#FACC15" />
-            <Text style={styles.kpiValue}>
-              {currency} {totalSales.toLocaleString()}
-            </Text>
-            <Text style={styles.kpiLabel}>Recent Receipts</Text>
+          <View style={styles.gridRow}>
+            <GlassCard style={styles.kpiCard}>
+              <View style={[styles.kpiOrb, { backgroundColor: "rgba(250, 204, 21, 0.16)", borderColor: "rgba(250, 204, 21, 0.34)" }]}>
+                <Receipt size={16} color={GlassColors.accent} />
+              </View>
+              <Text
+                style={styles.kpiValue}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.72}
+              >
+                {currency} {totalSales.toLocaleString()}
+              </Text>
+              <Text style={styles.kpiLabel} numberOfLines={1}>
+                Recent Receipts
+              </Text>
+            </GlassCard>
+
+            <GlassCard style={styles.kpiCard}>
+              <View style={[styles.kpiOrb, { backgroundColor: "rgba(56, 189, 248, 0.16)", borderColor: "rgba(56, 189, 248, 0.34)" }]}>
+                <Users size={16} color={GlassColors.sky} />
+              </View>
+              <Text
+                style={styles.kpiValue}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.75}
+              >
+                {clientCount}
+              </Text>
+              <Text style={styles.kpiLabel} numberOfLines={1}>
+                CRM Clients
+              </Text>
+            </GlassCard>
           </View>
-          <View style={styles.kpiCard}>
-            <Users size={18} color="#38BDF8" />
-            <Text style={styles.kpiValue}>{clientCount}</Text>
-            <Text style={styles.kpiLabel}>CRM Clients</Text>
-          </View>
-          <View style={styles.kpiCard}>
-            <Package size={18} color="#A78BFA" />
-            <Text style={styles.kpiValue}>{productCount}</Text>
-            <Text style={styles.kpiLabel}>Catalog Items</Text>
-          </View>
-          <View style={styles.kpiCard}>
-            <AlertTriangle size={18} color={lowStockCount > 0 ? "#F87171" : "#34D399"} />
-            <Text style={styles.kpiValue}>{lowStockCount}</Text>
-            <Text style={styles.kpiLabel}>Low Stock Alerts</Text>
+
+          <View style={styles.gridRow}>
+            <GlassCard style={styles.kpiCard}>
+              <View style={[styles.kpiOrb, { backgroundColor: "rgba(167, 139, 250, 0.16)", borderColor: "rgba(167, 139, 250, 0.34)" }]}>
+                <Package size={16} color={GlassColors.violet} />
+              </View>
+              <Text
+                style={styles.kpiValue}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.75}
+              >
+                {productCount}
+              </Text>
+              <Text style={styles.kpiLabel} numberOfLines={1}>
+                Catalog Items
+              </Text>
+            </GlassCard>
+
+            <GlassCard style={styles.kpiCard}>
+              <View
+                style={[
+                  styles.kpiOrb,
+                  lowStockCount > 0
+                    ? { backgroundColor: "rgba(248, 113, 113, 0.16)", borderColor: "rgba(248, 113, 113, 0.34)" }
+                    : { backgroundColor: "rgba(52, 211, 153, 0.16)", borderColor: "rgba(52, 211, 153, 0.34)" },
+                ]}
+              >
+                <AlertTriangle size={16} color={lowStockCount > 0 ? "#F87171" : GlassColors.success} />
+              </View>
+              <Text
+                style={styles.kpiValue}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.75}
+              >
+                {lowStockCount}
+              </Text>
+              <Text style={styles.kpiLabel} numberOfLines={1}>
+                Low Stock Alerts
+              </Text>
+            </GlassCard>
           </View>
         </View>
 
         {/* Recent Receipts */}
-        <Text style={styles.sectionTitle}>Recent Sales &amp; Receipts</Text>
+        <GlassSectionHeader title="Recent Sales & Receipts" />
         {recentReceipts.length === 0 ? (
-          <View style={styles.emptyBox}>
+          <GlassCard variant="clear" radius={20} style={styles.emptyBox}>
             <Text style={styles.emptyText}>
               No receipts yet. Record a Walk-in Sale in the POS tab — even offline!
             </Text>
-          </View>
+          </GlassCard>
         ) : (
           recentReceipts.map((r) => (
-            <View key={r.id} style={styles.rowCard}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.rowTitle}>{r.client_name}</Text>
-                <Text style={styles.rowSub}>
+            <GlassCard key={r.id} radius={20} style={styles.rowCard}>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={styles.rowTitle} numberOfLines={1}>
+                  {r.client_name}
+                </Text>
+                <Text style={styles.rowSub} numberOfLines={1}>
                   {r.receipt_number} · {r.rail || "POS"}
                 </Text>
               </View>
               <Text style={styles.rowAmount}>
                 {r.currency} {Number(r.amount || 0).toLocaleString()}
               </Text>
-            </View>
+            </GlassCard>
           ))
         )}
       </ScrollView>
-    </SafeAreaView>
+    </LiquidScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: "#040508" },
-  container: { padding: 20, paddingBottom: 40 },
+  container: { paddingHorizontal: 16, paddingTop: 12 },
   topBar: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
+    gap: 8,
     marginBottom: 18,
   },
-  logo: { width: 130, height: 30 },
-  statusPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 999,
-    borderWidth: 1,
-  },
-  onlinePill: { backgroundColor: "rgba(16,185,129,0.12)", borderColor: "rgba(16,185,129,0.35)" },
-  offlinePill: { backgroundColor: "rgba(251,191,36,0.12)", borderColor: "rgba(251,191,36,0.35)" },
+  logo: { width: 114, height: 28 },
+  topPills: { flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0 },
+  compactPill: { paddingHorizontal: 10, paddingVertical: 6 },
   statusText: { fontSize: 11, fontWeight: "700" },
-  onlineText: { color: "#34D399" },
-  offlineText: { color: "#FBBF24" },
-  accountPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 999,
-    backgroundColor: "rgba(250,204,21,0.12)",
-    borderWidth: 1,
-    borderColor: "rgba(250,204,21,0.35)",
+  onlineText: { color: GlassColors.success },
+  offlineText: { color: GlassColors.warning },
+  accountPillText: { color: GlassColors.accent, fontSize: 11, fontWeight: "700" },
+  greeting: {
+    color: GlassColors.text,
+    fontSize: 25,
+    fontWeight: "800",
+    letterSpacing: -0.5,
   },
-  accountPillText: { color: "#FACC15", fontSize: 11, fontWeight: "700" },
-  greeting: { color: "#F8FAFC", fontSize: 22, fontWeight: "800" },
-  orgSub: { color: "#94A3B8", fontSize: 12, marginTop: 2, marginBottom: 16 },
+  orgSub: {
+    color: GlassColors.textSecondary,
+    fontSize: 12.5,
+    marginTop: 3,
+    marginBottom: 18,
+  },
   syncCard: {
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
-    backgroundColor: "#0C101A",
-    borderWidth: 1,
-    borderColor: "#1E293B",
-    borderRadius: 18,
-    padding: 14,
-    marginBottom: 18,
+    padding: 15,
+    marginBottom: 16,
   },
-  syncTitle: { color: "#F8FAFC", fontSize: 13, fontWeight: "700" },
-  syncMeta: { color: "#94A3B8", fontSize: 11, marginTop: 2 },
+  syncTitle: { color: GlassColors.text, fontSize: 13.5, fontWeight: "700" },
+  syncMeta: { color: GlassColors.textSecondary, fontSize: 11.5, marginTop: 2 },
   syncBtn: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    backgroundColor: "#FACC15",
-    paddingHorizontal: 12,
+    backgroundColor: GlassColors.accent,
+    paddingHorizontal: 14,
     paddingVertical: 9,
-    borderRadius: 12,
+    borderRadius: 999,
+    flexShrink: 0,
   },
-  syncBtnText: { color: "#040508", fontSize: 12, fontWeight: "800" },
+  syncBtnText: { color: GlassColors.accentDark, fontSize: 12, fontWeight: "800" },
   grid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 12,
+    gap: 10,
     marginBottom: 22,
   },
+  gridRow: {
+    flexDirection: "row",
+    gap: 10,
+  },
   kpiCard: {
-    width: "48%",
-    backgroundColor: "#0C101A",
-    borderWidth: 1,
-    borderColor: "#1E293B",
-    borderRadius: 18,
-    padding: 16,
-    gap: 6,
+    flex: 1,
+    minWidth: 0,
+    padding: 15,
+    gap: 8,
   },
-  kpiValue: { color: "#F8FAFC", fontSize: 20, fontWeight: "800", marginTop: 4 },
-  kpiLabel: { color: "#94A3B8", fontSize: 11, fontWeight: "600" },
-  sectionTitle: {
-    color: "#F8FAFC",
-    fontSize: 15,
+  kpiOrb: {
+    width: 34,
+    height: 34,
+    borderRadius: 999,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  kpiValue: {
+    color: GlassColors.text,
+    fontSize: 21,
     fontWeight: "800",
-    marginBottom: 10,
+    letterSpacing: -0.4,
+    marginTop: 2,
   },
+  kpiLabel: { color: GlassColors.textSecondary, fontSize: 11.5, fontWeight: "600" },
   emptyBox: {
-    backgroundColor: "#0C101A",
-    borderWidth: 1,
-    borderColor: "#1E293B",
-    borderRadius: 16,
     padding: 20,
   },
-  emptyText: { color: "#94A3B8", fontSize: 13, lineHeight: 19 },
+  emptyText: { color: GlassColors.textSecondary, fontSize: 13, lineHeight: 19 },
   rowCard: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#0C101A",
-    borderWidth: 1,
-    borderColor: "#1E293B",
-    borderRadius: 14,
-    padding: 14,
-    marginBottom: 8,
+    gap: 12,
+    padding: 15,
+    marginBottom: 9,
   },
-  rowTitle: { color: "#F8FAFC", fontSize: 14, fontWeight: "700" },
-  rowSub: { color: "#94A3B8", fontSize: 11, marginTop: 2 },
-  rowAmount: { color: "#FACC15", fontSize: 14, fontWeight: "800" },
+  rowTitle: { color: GlassColors.text, fontSize: 14.5, fontWeight: "700" },
+  rowSub: { color: GlassColors.textSecondary, fontSize: 11.5, marginTop: 2 },
+  rowAmount: { color: GlassColors.accent, fontSize: 14.5, fontWeight: "800", flexShrink: 0 },
 });

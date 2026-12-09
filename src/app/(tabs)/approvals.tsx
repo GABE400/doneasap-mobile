@@ -3,19 +3,30 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   RefreshControl,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from "react-native";
-import { Bot, CheckCircle2, Eye, WifiOff, X, Save, Trash2 } from "lucide-react-native";
+import { Sparkles, CheckCircle2, Eye, WifiOff, X, Save, Trash2 } from "lucide-react-native";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
+import {
+  GlassButton,
+  GlassCard,
+  GlassColors,
+  GlassGroup,
+  GlassInput,
+  GlassPill,
+  GlassSheet,
+  LiquidScreen,
+  useLiquidTabBottomPadding,
+} from "@/components/liquid-glass";
 
 interface ApprovalItem {
   id: string;
@@ -29,6 +40,7 @@ interface ApprovalItem {
 }
 
 export default function ApprovalsScreen() {
+  const bottomPad = useLiquidTabBottomPadding();
   const { isOnline } = useAuth();
   const [items, setItems] = useState<ApprovalItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -113,7 +125,7 @@ export default function ApprovalsScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <LiquidScreen edges={["top"]}>
       <View style={styles.header}>
         <Text style={styles.title}>AI Approval Queue</Text>
         <Text style={styles.subtitle}>
@@ -122,236 +134,228 @@ export default function ApprovalsScreen() {
       </View>
 
       {!isOnline ? (
-        <View style={styles.offlineBox}>
-          <WifiOff size={28} color="#FBBF24" />
+        <GlassCard variant="warning" style={styles.offlineBox}>
+          <View style={styles.iconOrb}>
+            <WifiOff size={24} color={GlassColors.warning} />
+          </View>
           <Text style={styles.offlineTitle}>Internet Required for AI Queue</Text>
           <Text style={styles.offlineText}>
             AI agent proposals sync live from doneasap.app. Reconnect to review or approve pending
             drafts. Your POS, Clients, and Finance tabs continue working offline.
           </Text>
-        </View>
+        </GlassCard>
       ) : (
         <FlatList
           data={items}
           keyExtractor={(item) => item.id}
-          contentContainerStyle={styles.list}
+          contentContainerStyle={[styles.list, { paddingBottom: bottomPad }]}
+          showsVerticalScrollIndicator={false}
           refreshControl={
-            <RefreshControl refreshing={loading} onRefresh={loadApprovals} tintColor="#FACC15" />
+            <RefreshControl refreshing={loading} onRefresh={loadApprovals} tintColor={GlassColors.accent} />
           }
           ListEmptyComponent={
             loading ? (
-              <ActivityIndicator color="#FACC15" style={{ marginTop: 40 }} />
+              <ActivityIndicator color={GlassColors.accent} style={{ marginTop: 40 }} />
             ) : (
-              <View style={styles.emptyBox}>
-                <Bot size={26} color="#94A3B8" />
+              <GlassCard variant="clear" style={styles.emptyBox}>
+                <View style={styles.emptyOrb}>
+                  <Sparkles size={22} color={GlassColors.accent} />
+                </View>
                 <Text style={styles.emptyTitle}>All caught up</Text>
                 <Text style={styles.emptyText}>
                   No AI proposals waiting for approval right now. Pull down to refresh.
                 </Text>
-              </View>
+              </GlassCard>
             )
           }
           renderItem={({ item }) => (
-            <Pressable onPress={() => openItem(item)} style={styles.card}>
-              <View style={styles.cardTop}>
-                <Text style={styles.agentBadge}>{item.agentName || "AI Agent"}</Text>
-                <Text style={styles.timeText}>{item.timestamp || "Pending"}</Text>
-              </View>
-              <Text style={styles.cardTitle}>{item.title}</Text>
-              <Text style={styles.cardDesc} numberOfLines={2}>
-                {item.description}
-              </Text>
-              <View style={styles.reviewPill}>
-                <Eye size={13} color="#FACC15" />
-                <Text style={styles.reviewPillText}>Tap to Review &amp; Edit Draft</Text>
-              </View>
+            <Pressable
+              onPress={() => openItem(item)}
+              style={({ pressed }) => [pressed && { opacity: 0.85, transform: [{ scale: 0.99 }] }]}
+            >
+              <GlassCard radius={22} interactive style={styles.card}>
+                <View style={styles.cardTop}>
+                  <Text style={styles.agentBadge} numberOfLines={1}>
+                    {item.agentName || "AI Agent"}
+                  </Text>
+                  <Text style={styles.timeText} numberOfLines={1}>
+                    {item.timestamp || "Pending"}
+                  </Text>
+                </View>
+                <Text style={styles.cardTitle}>{item.title}</Text>
+                <Text style={styles.cardDesc} numberOfLines={2}>
+                  {item.description}
+                </Text>
+                <View style={styles.reviewPill}>
+                  <Eye size={13} color={GlassColors.accent} />
+                  <Text style={styles.reviewPillText}>Tap to Review &amp; Edit Draft</Text>
+                </View>
+              </GlassCard>
             </Pressable>
           )}
         />
       )}
 
-      <Modal visible={Boolean(selected)} transparent animationType="slide">
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
+      <Modal
+        visible={Boolean(selected)}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setSelected(null)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={styles.modalBackdrop}
+        >
+          <GlassSheet>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Review &amp; Edit AI Draft</Text>
-              <Pressable onPress={() => setSelected(null)}>
-                <X size={20} color="#94A3B8" />
-              </Pressable>
+              <Text style={styles.modalTitle} numberOfLines={1}>
+                Review &amp; Edit AI Draft
+              </Text>
+              <GlassPill onPress={() => setSelected(null)} style={styles.closePill}>
+                <X size={16} color={GlassColors.text} />
+              </GlassPill>
             </View>
-            <ScrollView style={{ maxHeight: 420 }} contentContainerStyle={{ gap: 10 }}>
+            <ScrollView
+              style={styles.modalScroll}
+              contentContainerStyle={{ gap: 10 }}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+            >
               <Text style={styles.label}>PROPOSAL TITLE</Text>
-              <TextInput
-                value={editTitle}
-                onChangeText={setEditTitle}
-                style={styles.input}
-              />
+              <GlassInput value={editTitle} onChangeText={setEditTitle} />
               <Text style={styles.label}>PREPARED DOCUMENT / MESSAGE</Text>
-              <TextInput
+              <GlassInput
                 value={editBody}
                 onChangeText={setEditBody}
                 multiline
-                style={[styles.input, { minHeight: 220, textAlignVertical: "top" }]}
+                style={{ minHeight: 160, textAlignVertical: "top" }}
               />
             </ScrollView>
 
-            <View style={styles.actionRow}>
-              <Pressable
-                onPress={() => handleAction("pending_approval")}
-                disabled={busy}
-                style={styles.secondaryBtn}
-              >
-                <Save size={14} color="#F8FAFC" />
-                <Text style={styles.secondaryText}>Save Edits</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => handleAction("dismissed")}
-                disabled={busy}
-                style={styles.dangerBtn}
-              >
-                <Trash2 size={14} color="#FCA5A5" />
-                <Text style={styles.dangerText}>Dismiss</Text>
-              </Pressable>
-            </View>
+            <GlassGroup spacing={10} style={styles.actionRow}>
+              <View style={{ flex: 1 }}>
+                <GlassButton
+                  variant="secondary"
+                  onPress={() => handleAction("pending_approval")}
+                  disabled={busy}
+                  style={{ paddingVertical: 12 }}
+                >
+                  <Save size={14} color={GlassColors.text} />
+                  <Text style={styles.secondaryText}>Save Edits</Text>
+                </GlassButton>
+              </View>
+              <View style={{ flex: 1 }}>
+                <GlassButton
+                  variant="danger"
+                  onPress={() => handleAction("dismissed")}
+                  disabled={busy}
+                  style={{ paddingVertical: 12 }}
+                >
+                  <Trash2 size={14} color={GlassColors.danger} />
+                  <Text style={styles.dangerText}>Dismiss</Text>
+                </GlassButton>
+              </View>
+            </GlassGroup>
 
-            <Pressable
-              onPress={() => handleAction("approved")}
-              disabled={busy}
-              style={styles.approveBtn}
-            >
+            <GlassButton onPress={() => handleAction("approved")} disabled={busy}>
               {busy ? (
-                <ActivityIndicator color="#040508" />
+                <ActivityIndicator color={GlassColors.accentDark} />
               ) : (
                 <>
-                  <CheckCircle2 size={16} color="#040508" />
+                  <CheckCircle2 size={16} color={GlassColors.accentDark} />
                   <Text style={styles.approveText}>Approve &amp; Execute</Text>
                 </>
               )}
-            </Pressable>
-          </View>
-        </View>
+            </GlassButton>
+          </GlassSheet>
+        </KeyboardAvoidingView>
       </Modal>
-    </SafeAreaView>
+    </LiquidScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: "#040508" },
-  header: { padding: 16, paddingBottom: 10 },
-  title: { color: "#F8FAFC", fontSize: 22, fontWeight: "800" },
-  subtitle: { color: "#94A3B8", fontSize: 12, marginTop: 2 },
-  list: { paddingHorizontal: 16, paddingBottom: 40 },
+  header: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 12 },
+  title: { color: GlassColors.text, fontSize: 24, fontWeight: "800", letterSpacing: -0.4 },
+  subtitle: { color: GlassColors.textSecondary, fontSize: 12, marginTop: 2 },
+  list: { paddingHorizontal: 16 },
   offlineBox: {
-    margin: 16,
+    marginHorizontal: 16,
     padding: 24,
-    borderRadius: 20,
-    backgroundColor: "#0C101A",
-    borderWidth: 1,
-    borderColor: "rgba(251,191,36,0.35)",
     alignItems: "center",
     gap: 10,
   },
-  offlineTitle: { color: "#FBBF24", fontSize: 16, fontWeight: "800" },
-  offlineText: { color: "#94A3B8", fontSize: 13, textAlign: "center", lineHeight: 19 },
-  emptyBox: {
-    backgroundColor: "#0C101A",
+  iconOrb: {
+    width: 48,
+    height: 48,
+    borderRadius: 999,
+    backgroundColor: "rgba(251, 191, 36, 0.16)",
     borderWidth: 1,
-    borderColor: "#1E293B",
-    borderRadius: 18,
+    borderColor: "rgba(251, 191, 36, 0.36)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  offlineTitle: { color: GlassColors.warning, fontSize: 16, fontWeight: "800" },
+  offlineText: { color: GlassColors.textSecondary, fontSize: 13, textAlign: "center", lineHeight: 19 },
+  emptyBox: {
     padding: 28,
     alignItems: "center",
-    gap: 8,
-    marginTop: 16,
+    gap: 10,
+    marginTop: 12,
   },
-  emptyTitle: { color: "#F8FAFC", fontSize: 16, fontWeight: "800" },
-  emptyText: { color: "#94A3B8", fontSize: 13, textAlign: "center" },
-  card: {
-    backgroundColor: "#0C101A",
+  emptyOrb: {
+    width: 44,
+    height: 44,
+    borderRadius: 999,
+    backgroundColor: "rgba(250, 204, 21, 0.14)",
     borderWidth: 1,
-    borderColor: "#1E293B",
-    borderRadius: 16,
-    padding: 15,
+    borderColor: "rgba(250, 204, 21, 0.3)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  emptyTitle: { color: GlassColors.text, fontSize: 16, fontWeight: "800" },
+  emptyText: { color: GlassColors.textSecondary, fontSize: 13, textAlign: "center", lineHeight: 19 },
+  card: {
+    padding: 16,
     marginBottom: 10,
     gap: 6,
   },
-  cardTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  cardTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 },
   agentBadge: {
-    color: "#FACC15",
-    fontSize: 10,
+    color: GlassColors.accent,
+    fontSize: 10.5,
     fontWeight: "800",
     textTransform: "uppercase",
-    letterSpacing: 0.6,
+    letterSpacing: 0.7,
+    flexShrink: 1,
   },
-  timeText: { color: "#64748B", fontSize: 11 },
-  cardTitle: { color: "#F8FAFC", fontSize: 15, fontWeight: "700" },
-  cardDesc: { color: "#94A3B8", fontSize: 12, lineHeight: 18 },
+  timeText: { color: GlassColors.textMuted, fontSize: 11, flexShrink: 0 },
+  cardTitle: { color: GlassColors.text, fontSize: 15.5, fontWeight: "700" },
+  cardDesc: { color: GlassColors.textSecondary, fontSize: 12.5, lineHeight: 18 },
   reviewPill: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
     marginTop: 4,
   },
-  reviewPillText: { color: "#FACC15", fontSize: 12, fontWeight: "700" },
+  reviewPillText: { color: GlassColors.accent, fontSize: 12, fontWeight: "700" },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: "rgba(0,0,0,0.78)",
+    backgroundColor: "rgba(3, 5, 12, 0.72)",
     justifyContent: "flex-end",
   },
-  modalCard: {
-    backgroundColor: "#0C101A",
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    padding: 20,
+  modalScroll: { flexShrink: 1 },
+  modalHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
     gap: 12,
-    borderTopWidth: 1,
-    borderColor: "#1E293B",
   },
-  modalHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  modalTitle: { color: "#F8FAFC", fontSize: 17, fontWeight: "800" },
-  label: { color: "#94A3B8", fontSize: 10, fontWeight: "700", letterSpacing: 0.8 },
-  input: {
-    backgroundColor: "#06080F",
-    borderWidth: 1,
-    borderColor: "#1E293B",
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    color: "#F8FAFC",
-    fontSize: 14,
-  },
+  modalTitle: { color: GlassColors.text, fontSize: 18, fontWeight: "800", flex: 1 },
+  closePill: { width: 32, height: 32, paddingHorizontal: 0, paddingVertical: 0 },
+  label: { color: GlassColors.textMuted, fontSize: 10.5, fontWeight: "700", letterSpacing: 0.9 },
   actionRow: { flexDirection: "row", gap: 10 },
-  secondaryBtn: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-    backgroundColor: "#1E293B",
-    borderRadius: 12,
-    paddingVertical: 12,
-  },
-  secondaryText: { color: "#F8FAFC", fontSize: 13, fontWeight: "700" },
-  dangerBtn: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-    backgroundColor: "rgba(239,68,68,0.12)",
-    borderWidth: 1,
-    borderColor: "rgba(239,68,68,0.35)",
-    borderRadius: 12,
-    paddingVertical: 12,
-  },
-  dangerText: { color: "#FCA5A5", fontSize: 13, fontWeight: "700" },
-  approveBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    backgroundColor: "#FACC15",
-    borderRadius: 14,
-    paddingVertical: 14,
-  },
-  approveText: { color: "#040508", fontSize: 15, fontWeight: "800" },
+  secondaryText: { color: GlassColors.text, fontSize: 13, fontWeight: "700" },
+  dangerText: { color: GlassColors.danger, fontSize: 13, fontWeight: "700" },
+  approveText: { color: GlassColors.accentDark, fontSize: 15, fontWeight: "800" },
 });

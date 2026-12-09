@@ -2,20 +2,31 @@ import React, { useEffect, useState } from "react";
 import {
   Alert,
   FlatList,
+  KeyboardAvoidingView,
   Modal,
-  Pressable,
-  SafeAreaView,
+  Platform,
+  ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from "react-native";
 import { Plus, Mail, Phone, X } from "lucide-react-native";
 import { useAuth } from "@/lib/auth-context";
 import { listLocalClients, type LocalClient } from "@/lib/db";
 import { enqueueOfflineClientCreate } from "@/lib/sync";
+import {
+  GlassButton,
+  GlassCard,
+  GlassColors,
+  GlassInput,
+  GlassPill,
+  GlassSheet,
+  LiquidScreen,
+  useLiquidTabBottomPadding,
+} from "@/components/liquid-glass";
 
 export default function ClientsScreen() {
+  const bottomPad = useLiquidTabBottomPadding();
   const { user, isOnline, syncVersion, triggerSync, refreshLocalCounters } = useAuth();
   const [clients, setClients] = useState<LocalClient[]>([]);
   const [search, setSearch] = useState("");
@@ -56,23 +67,26 @@ export default function ClientsScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <LiquidScreen edges={["top"]}>
       <View style={styles.header}>
         <View style={styles.headerRow}>
-          <View>
-            <Text style={styles.title}>CRM Clients</Text>
-            <Text style={styles.subtitle}>Offline-ready · Auto-syncs to CloudHike</Text>
+          <View style={styles.headerTextWrap}>
+            <Text style={styles.title} numberOfLines={1}>
+              CRM Clients
+            </Text>
+            <Text style={styles.subtitle} numberOfLines={1}>
+              Offline-ready · Auto-syncs to DoneAsap
+            </Text>
           </View>
-          <Pressable onPress={() => setModalOpen(true)} style={styles.addBtn}>
-            <Plus size={16} color="#040508" />
+          <GlassPill variant="accent" onPress={() => setModalOpen(true)} style={styles.addPill}>
+            <Plus size={15} color={GlassColors.accent} />
             <Text style={styles.addBtnText}>Add</Text>
-          </Pressable>
+          </GlassPill>
         </View>
-        <TextInput
+        <GlassInput
           value={search}
           onChangeText={setSearch}
           placeholder="Search clients..."
-          placeholderTextColor="#64748B"
           style={styles.search}
         />
       </View>
@@ -80,160 +94,130 @@ export default function ClientsScreen() {
       <FlatList
         data={filtered}
         keyExtractor={(item) => item.id}
-        contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 40 }}
+        contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: bottomPad }}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        showsVerticalScrollIndicator={false}
         ListEmptyComponent={
-          <View style={styles.emptyBox}>
+          <GlassCard variant="clear" radius={20} style={styles.emptyBox}>
             <Text style={styles.emptyText}>
               No clients found. Tap Add to create one offline or Sync Now on Dashboard.
             </Text>
-          </View>
+          </GlassCard>
         }
         renderItem={({ item }) => (
-          <View style={styles.card}>
-            <Text style={styles.cardName}>{item.name}</Text>
+          <GlassCard radius={20} style={styles.card}>
+            <Text style={styles.cardName} numberOfLines={1}>
+              {item.name}
+            </Text>
             {item.email ? (
               <View style={styles.metaRow}>
-                <Mail size={12} color="#94A3B8" />
-                <Text style={styles.metaText}>{item.email}</Text>
+                <Mail size={12} color={GlassColors.textSecondary} />
+                <Text style={styles.metaText} numberOfLines={1}>
+                  {item.email}
+                </Text>
               </View>
             ) : null}
             {item.phone ? (
               <View style={styles.metaRow}>
-                <Phone size={12} color="#94A3B8" />
-                <Text style={styles.metaText}>{item.phone}</Text>
+                <Phone size={12} color={GlassColors.textSecondary} />
+                <Text style={styles.metaText} numberOfLines={1}>
+                  {item.phone}
+                </Text>
               </View>
             ) : null}
-          </View>
+          </GlassCard>
         )}
       />
 
-      <Modal visible={modalOpen} transparent animationType="slide">
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
+      <Modal
+        visible={modalOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setModalOpen(false)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={styles.modalBackdrop}
+        >
+          <GlassSheet>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>New Client (Offline-Ready)</Text>
-              <Pressable onPress={() => setModalOpen(false)}>
-                <X size={20} color="#94A3B8" />
-              </Pressable>
+              <GlassPill onPress={() => setModalOpen(false)} style={styles.closePill}>
+                <X size={16} color={GlassColors.text} />
+              </GlassPill>
             </View>
-            <TextInput
-              value={name}
-              onChangeText={setName}
-              placeholder="Client / Company Name *"
-              placeholderTextColor="#64748B"
-              style={styles.input}
-            />
-            <TextInput
-              value={email}
-              onChangeText={setEmail}
-              placeholder="Email address"
-              placeholderTextColor="#64748B"
-              keyboardType="email-address"
-              autoCapitalize="none"
-              style={styles.input}
-            />
-            <TextInput
-              value={phone}
-              onChangeText={setPhone}
-              placeholder="Phone / WhatsApp"
-              placeholderTextColor="#64748B"
-              keyboardType="phone-pad"
-              style={styles.input}
-            />
-            <Pressable onPress={handleAddClient} style={styles.saveBtn}>
-              <Text style={styles.saveBtnText}>Save Client</Text>
-            </Pressable>
-          </View>
-        </View>
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={{ gap: 12, paddingBottom: 4 }}
+            >
+              <GlassInput
+                value={name}
+                onChangeText={setName}
+                placeholder="Client / Company Name *"
+              />
+              <GlassInput
+                value={email}
+                onChangeText={setEmail}
+                placeholder="Email address"
+                keyboardType="email-address"
+                autoCapitalize="none"
+              />
+              <GlassInput
+                value={phone}
+                onChangeText={setPhone}
+                placeholder="Phone / WhatsApp"
+                keyboardType="phone-pad"
+              />
+              <GlassButton onPress={handleAddClient} style={{ marginTop: 4 }}>
+                <Text style={styles.saveBtnText}>Save Client</Text>
+              </GlassButton>
+            </ScrollView>
+          </GlassSheet>
+        </KeyboardAvoidingView>
       </Modal>
-    </SafeAreaView>
+    </LiquidScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: "#040508" },
-  header: { padding: 16, paddingBottom: 10 },
+  header: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 10 },
   headerRow: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
+    gap: 12,
     marginBottom: 12,
   },
-  title: { color: "#F8FAFC", fontSize: 22, fontWeight: "800" },
-  subtitle: { color: "#94A3B8", fontSize: 12, marginTop: 2 },
-  addBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    backgroundColor: "#FACC15",
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 12,
-  },
-  addBtnText: { color: "#040508", fontSize: 13, fontWeight: "800" },
-  search: {
-    backgroundColor: "#0C101A",
-    borderWidth: 1,
-    borderColor: "#1E293B",
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    color: "#F8FAFC",
-    fontSize: 14,
-  },
-  emptyBox: {
-    backgroundColor: "#0C101A",
-    borderWidth: 1,
-    borderColor: "#1E293B",
-    borderRadius: 16,
-    padding: 20,
-    marginTop: 10,
-  },
-  emptyText: { color: "#94A3B8", fontSize: 13 },
+  headerTextWrap: { flex: 1, minWidth: 0 },
+  title: { color: GlassColors.text, fontSize: 24, fontWeight: "800", letterSpacing: -0.4 },
+  subtitle: { color: GlassColors.textSecondary, fontSize: 12, marginTop: 2 },
+  addPill: { paddingHorizontal: 14, paddingVertical: 8, flexShrink: 0 },
+  addBtnText: { color: GlassColors.accent, fontSize: 12.5, fontWeight: "800" },
+  search: { borderRadius: 999, paddingHorizontal: 16, paddingVertical: 11 },
+  emptyBox: { padding: 20, marginTop: 8 },
+  emptyText: { color: GlassColors.textSecondary, fontSize: 13 },
   card: {
-    backgroundColor: "#0C101A",
-    borderWidth: 1,
-    borderColor: "#1E293B",
-    borderRadius: 14,
-    padding: 14,
-    marginBottom: 8,
-    gap: 4,
+    padding: 15,
+    marginBottom: 9,
+    gap: 5,
   },
-  cardName: { color: "#F8FAFC", fontSize: 15, fontWeight: "700" },
+  cardName: { color: GlassColors.text, fontSize: 15, fontWeight: "700" },
   metaRow: { flexDirection: "row", alignItems: "center", gap: 6 },
-  metaText: { color: "#94A3B8", fontSize: 12 },
+  metaText: { color: GlassColors.textSecondary, fontSize: 12.5, flex: 1 },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: "rgba(0,0,0,0.75)",
+    backgroundColor: "rgba(3, 5, 12, 0.72)",
     justifyContent: "flex-end",
   },
-  modalCard: {
-    backgroundColor: "#0C101A",
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    padding: 22,
-    gap: 12,
-    borderTopWidth: 1,
-    borderColor: "#1E293B",
-  },
-  modalHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  modalTitle: { color: "#F8FAFC", fontSize: 17, fontWeight: "800" },
-  input: {
-    backgroundColor: "#06080F",
-    borderWidth: 1,
-    borderColor: "#1E293B",
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    color: "#F8FAFC",
-    fontSize: 14,
-  },
-  saveBtn: {
-    backgroundColor: "#FACC15",
-    borderRadius: 14,
-    paddingVertical: 14,
+  modalHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
     alignItems: "center",
-    marginTop: 6,
+    gap: 12,
   },
-  saveBtnText: { color: "#040508", fontSize: 15, fontWeight: "800" },
+  modalTitle: { color: GlassColors.text, fontSize: 18, fontWeight: "800", flex: 1 },
+  closePill: { width: 32, height: 32, paddingHorizontal: 0, paddingVertical: 0 },
+  saveBtnText: { color: GlassColors.accentDark, fontSize: 15, fontWeight: "800" },
 });

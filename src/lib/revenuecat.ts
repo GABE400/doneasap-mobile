@@ -35,7 +35,9 @@ export async function initRevenueCat(userId: string): Promise<boolean> {
     }
     return true;
   } catch (err) {
-    console.warn("[RevenueCat] Init skipped:", err);
+    if (__DEV__) {
+      console.warn("Mobile billing init skipped:", err);
+    }
     return false;
   }
 }
@@ -50,6 +52,14 @@ export async function getMobileOfferings(): Promise<PurchasesOffering | null> {
   }
 }
 
+function sanitizePurchaseError(err: any, fallback: string): string {
+  const raw = typeof err?.message === "string" ? err.message : "";
+  if (!raw || /revenuecat|purchases|offering|sdk|api[\s_-]?key|sqlite|expo/i.test(raw)) {
+    return fallback;
+  }
+  return raw;
+}
+
 export async function purchaseMobilePackage(
   pkg: PurchasesPackage
 ): Promise<{ success: boolean; cancelled?: boolean; error?: string }> {
@@ -60,7 +70,10 @@ export async function purchaseMobilePackage(
     if (err?.userCancelled) {
       return { success: false, cancelled: true };
     }
-    return { success: false, error: err?.message || "Purchase failed" };
+    return {
+      success: false,
+      error: sanitizePurchaseError(err, "Unable to complete purchase right now. Please try again."),
+    };
   }
 }
 
@@ -69,6 +82,9 @@ export async function restoreMobilePurchases(): Promise<{ success: boolean; erro
     await Purchases.restorePurchases();
     return { success: true };
   } catch (err: any) {
-    return { success: false, error: err?.message || "Restore failed" };
+    return {
+      success: false,
+      error: sanitizePurchaseError(err, "Unable to restore purchases right now. Please try again."),
+    };
   }
 }

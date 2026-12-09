@@ -4,16 +4,20 @@ import {
   Image,
   KeyboardAvoidingView,
   Platform,
-  Pressable,
-  SafeAreaView,
+  ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from "react-native";
 import { Link } from "expo-router";
 import { useAuth } from "@/lib/auth-context";
-import { API_BASE_URL } from "@/lib/api";
+import {
+  GlassButton,
+  GlassCard,
+  GlassColors,
+  GlassInput,
+  LiquidScreen,
+} from "@/components/liquid-glass";
 
 export default function LoginScreen() {
   const { login } = useAuth();
@@ -42,147 +46,112 @@ export default function LoginScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <LiquidScreen edges={["top", "bottom"]}>
       <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-        style={styles.container}
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        style={{ flex: 1 }}
       >
-        <View style={styles.header}>
-          <Image
-            source={require("@/assets/images/logo-dark.png")}
-            style={styles.logo}
-            resizeMode="contain"
-          />
-          <Text style={styles.subtitle}>
-            Offline-first POS, CRM &amp; Business OS
-          </Text>
-        </View>
-
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>Sign in to your workspace</Text>
-
-          {error ? (
-            <View style={styles.errorBox}>
-              <Text style={styles.errorText}>{error}</Text>
-            </View>
-          ) : null}
-
-          <Text style={styles.label}>EMAIL ADDRESS</Text>
-          <TextInput
-            value={email}
-            onChangeText={setEmail}
-            placeholder="you@company.com"
-            placeholderTextColor="#64748B"
-            autoCapitalize="none"
-            keyboardType="email-address"
-            style={styles.input}
-          />
-
-          <Text style={styles.label}>PASSWORD</Text>
-          <TextInput
-            value={password}
-            onChangeText={setPassword}
-            placeholder="••••••••"
-            placeholderTextColor="#64748B"
-            secureTextEntry
-            style={styles.input}
-          />
-
-          <Pressable
-            onPress={handleLogin}
-            disabled={submitting}
-            style={({ pressed }) => [
-              styles.button,
-              (pressed || submitting) && styles.buttonDisabled,
-            ]}
-          >
-            {submitting ? (
-              <ActivityIndicator color="#040508" />
-            ) : (
-              <Text style={styles.buttonText}>Sign In</Text>
-            )}
-          </Pressable>
-
-          <View style={styles.footerRow}>
-            <Text style={styles.footerText}>New to DoneAsap? </Text>
-            <Link href="/signup" style={styles.footerLink}>
-              Create account
-            </Link>
+        <ScrollView
+          contentContainerStyle={styles.container}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          <View style={styles.header}>
+            <Image
+              source={require("@/assets/images/logo-dark.png")}
+              style={styles.logo}
+              resizeMode="contain"
+            />
+            <Text style={styles.subtitle}>
+              Offline-first POS, CRM &amp; Business OS
+            </Text>
           </View>
-        </View>
 
-        <Text style={styles.envHint}>Connected to {API_BASE_URL}</Text>
+          <GlassCard radius={28} style={styles.card}>
+            <Text style={styles.cardTitle}>Sign in to your workspace</Text>
+
+            {error ? (
+              <GlassCard variant="danger" radius={14} style={styles.errorBox}>
+                <Text style={styles.errorText}>{error}</Text>
+              </GlassCard>
+            ) : null}
+
+            <Text style={styles.label}>EMAIL ADDRESS</Text>
+            <GlassInput
+              value={email}
+              onChangeText={setEmail}
+              placeholder="you@company.com"
+              autoCapitalize="none"
+              keyboardType="email-address"
+            />
+
+            <Text style={styles.label}>PASSWORD</Text>
+            <GlassInput
+              value={password}
+              onChangeText={setPassword}
+              placeholder="••••••••"
+              secureTextEntry
+            />
+
+            <GlassButton
+              onPress={handleLogin}
+              disabled={submitting}
+              style={{ marginTop: 22 }}
+            >
+              {submitting ? (
+                <ActivityIndicator color={GlassColors.accentDark} />
+              ) : (
+                <Text style={styles.buttonText}>Sign In</Text>
+              )}
+            </GlassButton>
+
+            <View style={styles.footerRow}>
+              <Text style={styles.footerText}>New to DoneAsap? </Text>
+              <Link href="/signup" style={styles.footerLink}>
+                Create account
+              </Link>
+            </View>
+          </GlassCard>
+        </ScrollView>
       </KeyboardAvoidingView>
-    </SafeAreaView>
+    </LiquidScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: "#040508" },
-  container: { flex: 1, justifyContent: "center", padding: 24 },
-  header: { alignItems: "center", marginBottom: 28 },
-  logo: { width: 170, height: 40, marginBottom: 10 },
-  subtitle: { color: "#94A3B8", fontSize: 13 },
+  container: { flexGrow: 1, justifyContent: "center", paddingHorizontal: 20, paddingVertical: 24 },
+  header: { alignItems: "center", marginBottom: 24 },
+  logo: { width: 160, height: 38, marginBottom: 10 },
+  subtitle: { color: GlassColors.textSecondary, fontSize: 13, textAlign: "center" },
   card: {
-    backgroundColor: "#0C101A",
-    borderRadius: 24,
-    padding: 24,
-    borderWidth: 1,
-    borderColor: "#1E293B",
+    padding: 22,
   },
   cardTitle: {
-    color: "#F8FAFC",
-    fontSize: 20,
+    color: GlassColors.text,
+    fontSize: 21,
     fontWeight: "800",
-    marginBottom: 18,
+    letterSpacing: -0.3,
+    marginBottom: 16,
   },
   label: {
-    color: "#94A3B8",
-    fontSize: 11,
+    color: GlassColors.textMuted,
+    fontSize: 10.5,
     fontWeight: "700",
-    letterSpacing: 0.8,
+    letterSpacing: 0.9,
     marginBottom: 6,
-    marginTop: 10,
+    marginTop: 12,
   },
-  input: {
-    backgroundColor: "#06080F",
-    borderWidth: 1,
-    borderColor: "#1E293B",
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 13,
-    color: "#F8FAFC",
-    fontSize: 15,
-  },
-  button: {
-    backgroundColor: "#FACC15",
-    borderRadius: 14,
-    paddingVertical: 15,
-    alignItems: "center",
-    marginTop: 22,
-  },
-  buttonDisabled: { opacity: 0.7 },
-  buttonText: { color: "#040508", fontWeight: "800", fontSize: 15 },
+  buttonText: { color: GlassColors.accentDark, fontWeight: "800", fontSize: 15 },
   errorBox: {
-    backgroundColor: "rgba(239,68,68,0.12)",
-    borderColor: "rgba(239,68,68,0.35)",
-    borderWidth: 1,
-    borderRadius: 12,
     padding: 12,
-    marginBottom: 10,
+    marginBottom: 8,
   },
-  errorText: { color: "#FCA5A5", fontSize: 13 },
+  errorText: { color: GlassColors.danger, fontSize: 13 },
   footerRow: {
     flexDirection: "row",
     justifyContent: "center",
     marginTop: 18,
   },
-  footerText: { color: "#94A3B8", fontSize: 13 },
-  footerLink: { color: "#FACC15", fontSize: 13, fontWeight: "700" },
-  envHint: {
-    color: "#475569",
-    fontSize: 11,
-    textAlign: "center",
-    marginTop: 20,
-  },
+  footerText: { color: GlassColors.textSecondary, fontSize: 13 },
+  footerLink: { color: GlassColors.accent, fontSize: 13, fontWeight: "700" },
 });

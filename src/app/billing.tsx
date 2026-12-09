@@ -3,13 +3,13 @@ import {
   ActivityIndicator,
   Alert,
   Pressable,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from "react-native";
-import { ShieldCheck, LogOut, RotateCcw, Sparkles, Check } from "lucide-react-native";
+import { useRouter } from "expo-router";
+import { ShieldCheck, LogOut, RotateCcw, Sparkles, Check, X } from "lucide-react-native";
 import type { PurchasesOffering, PurchasesPackage } from "react-native-purchases";
 import { useAuth } from "@/lib/auth-context";
 import {
@@ -18,6 +18,13 @@ import {
   purchaseMobilePackage,
   restoreMobilePurchases,
 } from "@/lib/revenuecat";
+import {
+  GlassButton,
+  GlassCard,
+  GlassColors,
+  GlassPill,
+  LiquidScreen,
+} from "@/components/liquid-glass";
 
 const MOBILE_PLAN_SPECS = [
   {
@@ -75,7 +82,19 @@ const MOBILE_PLAN_SPECS = [
   },
 ] as const;
 
+function formatStoreLabel(store: string | null | undefined): string {
+  const normalized = (store || "").toUpperCase();
+  if (normalized.includes("APP_STORE") || normalized.includes("MAC_APP_STORE")) {
+    return "App Store";
+  }
+  if (normalized.includes("PLAY_STORE")) {
+    return "Google Play";
+  }
+  return "Mobile Store";
+}
+
 export default function BillingScreen() {
+  const router = useRouter();
   const { user, entitlement, refreshBilling, logout } = useAuth();
   const [cycle, setCycle] = useState<"monthly" | "annual">("annual");
   const [offering, setOffering] = useState<PurchasesOffering | null>(null);
@@ -111,8 +130,8 @@ export default function BillingScreen() {
     const pkg = findMatchingPackage(tier);
     if (!pkg) {
       Alert.alert(
-        "Store Product Not Linked Yet",
-        `Configure "${`doneasap_${tier}_${cycle}`}" in App Store Connect / Google Play Console and link it to your Default Offering in RevenueCat (with your SDK keys in .env).`
+        "Plan Unavailable",
+        "This subscription plan isn't available for in-app purchase right now. Please try again later or manage your plan at doneasap.app."
       );
       return;
     }
@@ -145,15 +164,28 @@ export default function BillingScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safe}>
-      <ScrollView contentContainerStyle={styles.container}>
-        <Text style={styles.title}>Billing &amp; Account</Text>
-        <Text style={styles.subtitle}>{user?.email}</Text>
+    <LiquidScreen edges={["top", "bottom"]}>
+      <ScrollView contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
+        <View style={styles.topRow}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={styles.title} numberOfLines={1}>
+              Billing &amp; Account
+            </Text>
+            <Text style={styles.subtitle} numberOfLines={1}>
+              {user?.email}
+            </Text>
+          </View>
+          <GlassPill onPress={() => router.back()} style={styles.closePill}>
+            <X size={16} color={GlassColors.text} />
+          </GlassPill>
+        </View>
 
-        {/* Active Plan Card */}
-        <View style={styles.card}>
+        {/* Active Plan Glass Card */}
+        <GlassCard style={styles.card}>
           <View style={styles.badgeRow}>
-            <ShieldCheck size={18} color="#34D399" />
+            <View style={styles.iconOrb}>
+              <ShieldCheck size={16} color={GlassColors.success} />
+            </View>
             <Text style={styles.cardTitle}>
               {entitlement?.planName || "Workspace Plan"}
             </Text>
@@ -164,7 +196,7 @@ export default function BillingScreen() {
           <Text style={styles.meta}>
             Billing Source:{" "}
             {entitlement?.billingProvider === "revenuecat"
-              ? `Mobile In-App (${entitlement.revenuecatStore || "Store"})`
+              ? `Mobile In-App (${formatStoreLabel(entitlement.revenuecatStore)})`
               : entitlement?.billingProvider === "dodo"
               ? "Web Billing (doneasap.app)"
               : entitlement?.billingProvider === "manual"
@@ -174,25 +206,29 @@ export default function BillingScreen() {
           {entitlement?.daysRemaining !== null && entitlement?.daysRemaining !== undefined ? (
             <Text style={styles.meta}>Days remaining: {entitlement.daysRemaining}</Text>
           ) : null}
-        </View>
+        </GlassCard>
 
-        {/* Prevent double-billing if already subscribed on Web via Dodo */}
         {isManagedOnWeb ? (
-          <View style={styles.infoBox}>
+          <GlassCard variant="success" style={styles.card}>
             <Text style={styles.infoTitle}>Managed on Web (doneasap.app)</Text>
             <Text style={styles.infoText}>
               Your active web subscription automatically unlocks the DoneAsap mobile app. Manage or
               cancel your plan anytime at doneasap.app → Billing &amp; Plans.
             </Text>
-          </View>
+          </GlassCard>
         ) : (
           <View style={{ gap: 14 }}>
-            <View style={styles.cycleRow}>
+            <GlassCard radius={999} style={styles.cycleRow}>
               <Pressable
                 onPress={() => setCycle("monthly")}
                 style={[styles.cycleBtn, cycle === "monthly" && styles.cycleBtnActive]}
               >
-                <Text style={[styles.cycleText, cycle === "monthly" && styles.cycleTextActive]}>
+                <Text
+                  style={[styles.cycleText, cycle === "monthly" && styles.cycleTextActive]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.85}
+                >
                   Monthly
                 </Text>
               </Pressable>
@@ -200,11 +236,16 @@ export default function BillingScreen() {
                 onPress={() => setCycle("annual")}
                 style={[styles.cycleBtn, cycle === "annual" && styles.cycleBtnActive]}
               >
-                <Text style={[styles.cycleText, cycle === "annual" && styles.cycleTextActive]}>
+                <Text
+                  style={[styles.cycleText, cycle === "annual" && styles.cycleTextActive]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.85}
+                >
                   Annual (Save 20%)
                 </Text>
               </Pressable>
-            </View>
+            </GlassCard>
 
             {MOBILE_PLAN_SPECS.map((plan) => {
               const matchedPkg = findMatchingPackage(plan.tier);
@@ -217,12 +258,10 @@ export default function BillingScreen() {
                 : `${plan.monthlyUsd}/mo`;
 
               return (
-                <View
+                <GlassCard
                   key={plan.tier}
-                  style={[
-                    styles.card,
-                    plan.tier === "growth" && { borderColor: "rgba(250,204,21,0.55)" },
-                  ]}
+                  variant={plan.tier === "growth" ? "accent" : "regular"}
+                  style={styles.card}
                 >
                   <View style={styles.planTop}>
                     <Text style={styles.planName}>{plan.name}</Text>
@@ -241,144 +280,140 @@ export default function BillingScreen() {
                   </View>
                   <Text style={styles.trialHint}>$0 today · 7-day free trial</Text>
 
-                  <View style={{ gap: 6, marginVertical: 8 }}>
+                  <View style={{ gap: 7, marginVertical: 8 }}>
                     {plan.features.map((f, idx) => (
                       <View key={idx} style={styles.featRow}>
-                        <Check size={13} color="#34D399" />
+                        <Check size={14} color={GlassColors.success} style={{ marginTop: 1 }} />
                         <Text style={styles.featText}>{f}</Text>
                       </View>
                     ))}
                   </View>
 
-                  <Pressable
+                  <GlassButton
+                    variant={isCurrent ? "success" : "primary"}
                     onPress={() => handleSubscribe(plan.tier)}
                     disabled={isCurrent || busyTier !== null}
-                    style={[
-                      styles.pkgBtn,
-                      isCurrent && { backgroundColor: "rgba(16,185,129,0.2)" },
-                    ]}
+                    style={{ marginTop: 4 }}
                   >
                     {busyTier === plan.tier ? (
-                      <ActivityIndicator color="#040508" />
+                      <ActivityIndicator color={GlassColors.accentDark} />
                     ) : (
-                      <View style={styles.badgeRow}>
-                        <Sparkles size={14} color={isCurrent ? "#34D399" : "#040508"} />
+                      <>
+                        <Sparkles
+                          size={14}
+                          color={isCurrent ? GlassColors.success : GlassColors.accentDark}
+                        />
                         <Text
                           style={[
                             styles.pkgAction,
-                            isCurrent && { color: "#34D399" },
+                            isCurrent && { color: GlassColors.success },
                           ]}
+                          numberOfLines={1}
+                          adjustsFontSizeToFit
+                          minimumFontScale={0.85}
                         >
                           {isCurrent ? "Current Active Plan" : `Start 7-Day Trial · ${plan.name}`}
                         </Text>
-                      </View>
+                      </>
                     )}
-                  </Pressable>
-                </View>
+                  </GlassButton>
+                </GlassCard>
               );
             })}
 
-            <Pressable onPress={handleRestore} disabled={restoring} style={styles.secondaryBtn}>
-              <RotateCcw size={14} color="#F8FAFC" />
+            <GlassButton variant="secondary" onPress={handleRestore} disabled={restoring}>
+              <RotateCcw size={14} color={GlassColors.text} />
               <Text style={styles.secondaryBtnText}>
                 {restoring ? "Restoring..." : "Restore Store Purchases"}
               </Text>
-            </Pressable>
+            </GlassButton>
           </View>
         )}
 
-        <Pressable onPress={logout} style={styles.logoutBtn}>
-          <LogOut size={16} color="#FCA5A5" />
-          <Text style={styles.logoutText}>Sign Out &amp; Clear Local Cache</Text>
-        </Pressable>
+        <GlassButton variant="danger" onPress={logout}>
+          <LogOut size={16} color={GlassColors.danger} />
+          <Text style={styles.logoutText}>Sign Out &amp; Clear Offline Data</Text>
+        </GlassButton>
       </ScrollView>
-    </SafeAreaView>
+    </LiquidScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: "#040508" },
-  container: { padding: 20, paddingBottom: 40, gap: 16 },
-  title: { color: "#F8FAFC", fontSize: 22, fontWeight: "800" },
-  subtitle: { color: "#94A3B8", fontSize: 13, marginTop: -10 },
+  container: { paddingHorizontal: 16, paddingTop: 14, paddingBottom: 32, gap: 14 },
+  topRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+  },
+  closePill: {
+    width: 36,
+    height: 36,
+    paddingHorizontal: 0,
+    paddingVertical: 0,
+  },
+  title: { color: GlassColors.text, fontSize: 24, fontWeight: "800", letterSpacing: -0.4 },
+  subtitle: { color: GlassColors.textSecondary, fontSize: 13, marginTop: 2 },
   card: {
-    backgroundColor: "#0C101A",
-    borderWidth: 1,
-    borderColor: "#1E293B",
-    borderRadius: 18,
     padding: 18,
     gap: 6,
   },
-  badgeRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-  cardTitle: { color: "#F8FAFC", fontSize: 16, fontWeight: "800" },
-  meta: { color: "#94A3B8", fontSize: 13, lineHeight: 19 },
-  infoBox: {
-    backgroundColor: "rgba(16,185,129,0.1)",
+  iconOrb: {
+    width: 30,
+    height: 30,
+    borderRadius: 999,
+    backgroundColor: "rgba(52, 211, 153, 0.14)",
     borderWidth: 1,
-    borderColor: "rgba(16,185,129,0.3)",
-    borderRadius: 16,
-    padding: 16,
-    gap: 6,
+    borderColor: "rgba(52, 211, 153, 0.3)",
+    alignItems: "center",
+    justifyContent: "center",
   },
-  infoTitle: { color: "#34D399", fontSize: 14, fontWeight: "800" },
-  infoText: { color: "#CBD5E1", fontSize: 13, lineHeight: 19 },
+  badgeRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+  cardTitle: { color: GlassColors.text, fontSize: 16, fontWeight: "700" },
+  meta: { color: GlassColors.textSecondary, fontSize: 13, lineHeight: 19 },
+  infoTitle: { color: GlassColors.success, fontSize: 15, fontWeight: "800" },
+  infoText: { color: GlassColors.textSecondary, fontSize: 13, lineHeight: 19 },
   cycleRow: {
     flexDirection: "row",
-    backgroundColor: "#0C101A",
-    borderRadius: 14,
     padding: 4,
-    borderWidth: 1,
-    borderColor: "#1E293B",
     gap: 6,
   },
-  cycleBtn: { flex: 1, paddingVertical: 10, borderRadius: 10, alignItems: "center" },
-  cycleBtnActive: { backgroundColor: "#FACC15" },
-  cycleText: { color: "#94A3B8", fontSize: 13, fontWeight: "700" },
-  cycleTextActive: { color: "#040508", fontWeight: "800" },
-  planTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  planName: { color: "#F8FAFC", fontSize: 17, fontWeight: "800" },
+  cycleBtn: {
+    flex: 1,
+    minWidth: 0,
+    paddingVertical: 10,
+    paddingHorizontal: 10,
+    borderRadius: 999,
+    alignItems: "center",
+  },
+  cycleBtnActive: {
+    backgroundColor: GlassColors.accent,
+  },
+  cycleText: { color: GlassColors.textSecondary, fontSize: 13, fontWeight: "700" },
+  cycleTextActive: { color: GlassColors.accentDark, fontWeight: "800" },
+  planTop: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: 8,
+    flexWrap: "wrap",
+  },
+  planName: { color: GlassColors.text, fontSize: 18, fontWeight: "800", flexShrink: 1 },
   planBadge: {
-    backgroundColor: "#FACC15",
-    paddingHorizontal: 8,
-    paddingVertical: 3,
+    backgroundColor: GlassColors.accent,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
     borderRadius: 999,
   },
-  planBadgeText: { color: "#040508", fontSize: 9, fontWeight: "900" },
-  priceRow: { flexDirection: "row", alignItems: "baseline", gap: 8, marginTop: 4 },
-  priceMain: { color: "#F8FAFC", fontSize: 28, fontWeight: "900" },
-  priceSub: { color: "#94A3B8", fontSize: 12 },
-  trialHint: { color: "#34D399", fontSize: 11, fontWeight: "700" },
-  featRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-  featText: { color: "#CBD5E1", fontSize: 12, flex: 1 },
-  pkgBtn: {
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "#FACC15",
-    borderRadius: 14,
-    paddingVertical: 13,
-    marginTop: 6,
-  },
-  pkgAction: { color: "#040508", fontSize: 13, fontWeight: "900" },
-  secondaryBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    backgroundColor: "#1E293B",
-    borderRadius: 12,
-    paddingVertical: 12,
-  },
-  secondaryBtnText: { color: "#F8FAFC", fontSize: 13, fontWeight: "700" },
-  logoutBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    backgroundColor: "rgba(239,68,68,0.12)",
-    borderWidth: 1,
-    borderColor: "rgba(239,68,68,0.35)",
-    borderRadius: 14,
-    paddingVertical: 14,
-  },
-  logoutText: { color: "#FCA5A5", fontSize: 14, fontWeight: "800" },
+  planBadgeText: { color: GlassColors.accentDark, fontSize: 9, fontWeight: "900", letterSpacing: 0.4 },
+  priceRow: { flexDirection: "row", alignItems: "baseline", gap: 8, marginTop: 4, flexWrap: "wrap" },
+  priceMain: { color: GlassColors.text, fontSize: 30, fontWeight: "900", letterSpacing: -0.6 },
+  priceSub: { color: GlassColors.textMuted, fontSize: 12 },
+  trialHint: { color: GlassColors.success, fontSize: 12, fontWeight: "700" },
+  featRow: { flexDirection: "row", alignItems: "flex-start", gap: 8 },
+  featText: { color: GlassColors.textSecondary, fontSize: 12.5, flex: 1, lineHeight: 18 },
+  pkgAction: { color: GlassColors.accentDark, fontSize: 13, fontWeight: "800", flexShrink: 1 },
+  secondaryBtnText: { color: GlassColors.text, fontSize: 13, fontWeight: "700" },
+  logoutText: { color: GlassColors.danger, fontSize: 14, fontWeight: "700" },
 });

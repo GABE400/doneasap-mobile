@@ -2,20 +2,35 @@ import React, { useEffect, useState } from "react";
 import {
   Alert,
   FlatList,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
-  SafeAreaView,
+  ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Plus, Minus, ShoppingCart, CheckCircle2, X } from "lucide-react-native";
 import { useAuth } from "@/lib/auth-context";
 import { listLocalProducts, type LocalProduct } from "@/lib/db";
 import { enqueueOfflinePosSale, enqueueOfflineProductCreate } from "@/lib/sync";
+import {
+  GlassButton,
+  GlassCard,
+  GlassColors,
+  GlassInput,
+  GlassPill,
+  GlassSheet,
+  LiquidScreen,
+  SUPPORTS_NATIVE_LIQUID_GLASS,
+  useLiquidTabBottomPadding,
+} from "@/components/liquid-glass";
 
 export default function PosScreen() {
+  const insets = useSafeAreaInsets();
+  const listBottomPad = useLiquidTabBottomPadding();
   const { user, isOnline, syncVersion, triggerSync, refreshLocalCounters } = useAuth();
   const [products, setProducts] = useState<LocalProduct[]>([]);
   const [search, setSearch] = useState("");
@@ -24,7 +39,6 @@ export default function PosScreen() {
   const [rail, setRail] = useState<"Cash" | "Mobile Money" | "Card">("Cash");
   const [saving, setSaving] = useState(false);
 
-  // Offline Add Product modal state
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [prodName, setProdName] = useState("");
   const [prodSku, setProdSku] = useState("");
@@ -88,11 +102,14 @@ export default function PosScreen() {
       Alert.alert(
         "Sale Recorded",
         `${sale.receiptNumber} (${currency} ${sale.totalAmount.toLocaleString()}) saved locally${
-          isOnline ? " and syncing to CloudHike." : " — will auto-sync when online."
+          isOnline ? " and syncing to DoneAsap." : " — will auto-sync when online."
         }`
       );
     } catch (e: any) {
-      Alert.alert("Sale Error", e?.message || "Could not record sale.");
+      if (__DEV__) {
+        console.warn("Sale recording error:", e);
+      }
+      Alert.alert("Sale Error", "Could not record sale. Please try again.");
     } finally {
       setSaving(false);
     }
@@ -123,301 +140,279 @@ export default function PosScreen() {
     }
   };
 
+  const cartBottomMargin = SUPPORTS_NATIVE_LIQUID_GLASS
+    ? 12
+    : Math.max(insets.bottom, 10) + 74;
+
   return (
-    <SafeAreaView style={styles.safe}>
-      <View style={styles.header}>
-        <View style={styles.headerRow}>
-          <View>
-            <Text style={styles.title}>Walk-in POS &amp; Stock</Text>
-            <Text style={styles.subtitle}>
-              Works 100% offline · Atomic stock deduction on sync
-            </Text>
-          </View>
-          <Pressable onPress={() => setAddModalOpen(true)} style={styles.addBtn}>
-            <Plus size={15} color="#040508" />
-            <Text style={styles.addBtnText}>Product</Text>
-          </Pressable>
-        </View>
-        <TextInput
-          value={search}
-          onChangeText={setSearch}
-          placeholder="Search products or SKU..."
-          placeholderTextColor="#64748B"
-          style={styles.search}
-        />
-      </View>
-
-      <FlatList
-        data={filtered}
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 220 }}
-        ListEmptyComponent={
-          <View style={styles.emptyBox}>
-            <Text style={styles.emptyText}>
-              No local products yet. Add products in DoneAsap Web and tap Sync Now on Dashboard.
-            </Text>
-          </View>
-        }
-        renderItem={({ item }) => {
-          const qty = cart[item.id] || 0;
-          const isLow = item.track_inventory === 1 && item.stock_quantity <= item.low_stock_threshold;
-          return (
-            <View style={styles.prodCard}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.prodName}>{item.name}</Text>
-                <Text style={styles.prodMeta}>
-                  {item.currency} {Number(item.unit_price).toLocaleString()} ·{" "}
-                  <Text style={{ color: isLow ? "#F87171" : "#34D399" }}>
-                    {item.track_inventory ? `${item.stock_quantity} in stock` : "Service"}
-                  </Text>
-                </Text>
-              </View>
-              <View style={styles.qtyControls}>
-                {qty > 0 ? (
-                  <>
-                    <Pressable onPress={() => adjustQty(item.id, -1)} style={styles.qtyBtn}>
-                      <Minus size={14} color="#F8FAFC" />
-                    </Pressable>
-                    <Text style={styles.qtyVal}>{qty}</Text>
-                  </>
-                ) : null}
-                <Pressable onPress={() => adjustQty(item.id, 1)} style={styles.qtyBtnAdd}>
-                  <Plus size={14} color="#040508" />
-                </Pressable>
-              </View>
+    <LiquidScreen edges={["top"]}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        style={{ flex: 1 }}
+      >
+        <View style={styles.header}>
+          <View style={styles.headerRow}>
+            <View style={styles.headerTextWrap}>
+              <Text style={styles.title} numberOfLines={1}>
+                Walk-in POS &amp; Stock
+              </Text>
+              <Text style={styles.subtitle} numberOfLines={2}>
+                Works 100% offline · Stock updates automatically on sync
+              </Text>
             </View>
-          );
-        }}
-      />
-
-      {cartItems.length > 0 ? (
-        <View style={styles.cartDrawer}>
-          <View style={styles.railRow}>
-            {(["Cash", "Mobile Money", "Card"] as const).map((r) => (
-              <Pressable
-                key={r}
-                onPress={() => setRail(r)}
-                style={[styles.railChip, rail === r && styles.railChipActive]}
-              >
-                <Text style={[styles.railText, rail === r && styles.railTextActive]}>{r}</Text>
-              </Pressable>
-            ))}
+            <GlassPill
+              variant="accent"
+              onPress={() => setAddModalOpen(true)}
+              style={styles.addPill}
+            >
+              <Plus size={15} color={GlassColors.accent} />
+              <Text style={styles.addBtnText}>Product</Text>
+            </GlassPill>
           </View>
-          <TextInput
-            value={customerName}
-            onChangeText={setCustomerName}
-            placeholder="Customer name"
-            placeholderTextColor="#64748B"
-            style={styles.customerInput}
+          <GlassInput
+            value={search}
+            onChangeText={setSearch}
+            placeholder="Search products or SKU..."
+            style={styles.search}
           />
-          <Pressable
-            onPress={handleCompleteSale}
-            disabled={saving}
-            style={styles.checkoutBtn}
-          >
-            <ShoppingCart size={16} color="#040508" />
-            <Text style={styles.checkoutText}>
-              Complete Sale · {currency} {cartTotal.toLocaleString()}
-            </Text>
-            <CheckCircle2 size={16} color="#040508" />
-          </Pressable>
         </View>
-      ) : null}
-      <Modal visible={addModalOpen} transparent animationType="slide">
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
+
+        <FlatList
+          style={{ flex: 1 }}
+          data={filtered}
+          keyExtractor={(item) => item.id}
+          contentContainerStyle={{
+            paddingHorizontal: 16,
+            paddingBottom: cartItems.length > 0 ? 12 : listBottomPad,
+          }}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          showsVerticalScrollIndicator={false}
+          ListEmptyComponent={
+            <GlassCard variant="clear" radius={20} style={styles.emptyBox}>
+              <Text style={styles.emptyText}>
+                No local products yet. Add products in DoneAsap Web and tap Sync Now on Dashboard.
+              </Text>
+            </GlassCard>
+          }
+          renderItem={({ item }) => {
+            const qty = cart[item.id] || 0;
+            const isLow = item.track_inventory === 1 && item.stock_quantity <= item.low_stock_threshold;
+            return (
+              <GlassCard radius={20} style={styles.prodCard}>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={styles.prodName} numberOfLines={2}>
+                    {item.name}
+                  </Text>
+                  <Text style={styles.prodMeta} numberOfLines={1}>
+                    {item.currency} {Number(item.unit_price).toLocaleString()} ·{" "}
+                    <Text style={{ color: isLow ? "#F87171" : GlassColors.success }}>
+                      {item.track_inventory ? `${item.stock_quantity} in stock` : "Service"}
+                    </Text>
+                  </Text>
+                </View>
+                <View style={styles.qtyControls}>
+                  {qty > 0 ? (
+                    <>
+                      <Pressable onPress={() => adjustQty(item.id, -1)} style={styles.qtyBtn}>
+                        <Minus size={14} color={GlassColors.text} />
+                      </Pressable>
+                      <Text style={styles.qtyVal}>{qty}</Text>
+                    </>
+                  ) : null}
+                  <Pressable onPress={() => adjustQty(item.id, 1)} style={styles.qtyBtnAdd}>
+                    <Plus size={14} color={GlassColors.accentDark} />
+                  </Pressable>
+                </View>
+              </GlassCard>
+            );
+          }}
+        />
+
+        {cartItems.length > 0 ? (
+          <GlassCard
+            variant="elevated"
+            radius={26}
+            style={[styles.cartDrawer, { marginBottom: cartBottomMargin }]}
+          >
+            <View style={styles.railRow}>
+              {(["Cash", "Mobile Money", "Card"] as const).map((r) => (
+                <Pressable
+                  key={r}
+                  onPress={() => setRail(r)}
+                  style={[styles.railChip, rail === r && styles.railChipActive]}
+                >
+                  <Text
+                    style={[styles.railText, rail === r && styles.railTextActive]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.8}
+                  >
+                    {r}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            <GlassInput
+              value={customerName}
+              onChangeText={setCustomerName}
+              placeholder="Customer name"
+              style={styles.customerInput}
+            />
+            <GlassButton onPress={handleCompleteSale} disabled={saving}>
+              <ShoppingCart size={16} color={GlassColors.accentDark} />
+              <Text
+                style={styles.checkoutText}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.8}
+              >
+                Complete Sale · {currency} {cartTotal.toLocaleString()}
+              </Text>
+              <CheckCircle2 size={16} color={GlassColors.accentDark} />
+            </GlassButton>
+          </GlassCard>
+        ) : null}
+      </KeyboardAvoidingView>
+
+      <Modal
+        visible={addModalOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setAddModalOpen(false)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={styles.modalBackdrop}
+        >
+          <GlassSheet>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Add Product (Offline-Ready)</Text>
-              <Pressable onPress={() => setAddModalOpen(false)}>
-                <X size={20} color="#94A3B8" />
-              </Pressable>
+              <GlassPill onPress={() => setAddModalOpen(false)} style={styles.closePill}>
+                <X size={16} color={GlassColors.text} />
+              </GlassPill>
             </View>
-            <TextInput
-              value={prodName}
-              onChangeText={setProdName}
-              placeholder="Product / Item Name *"
-              placeholderTextColor="#64748B"
-              style={styles.modalInput}
-            />
-            <TextInput
-              value={prodSku}
-              onChangeText={setProdSku}
-              placeholder="SKU / Barcode (optional)"
-              placeholderTextColor="#64748B"
-              style={styles.modalInput}
-            />
-            <TextInput
-              value={prodPrice}
-              onChangeText={setProdPrice}
-              placeholder={`Unit Price (${user?.baseCurrency || "USD"}) *`}
-              placeholderTextColor="#64748B"
-              keyboardType="decimal-pad"
-              style={styles.modalInput}
-            />
-            <TextInput
-              value={prodStock}
-              onChangeText={setProdStock}
-              placeholder="Opening Stock Quantity"
-              placeholderTextColor="#64748B"
-              keyboardType="number-pad"
-              style={styles.modalInput}
-            />
-            <Pressable onPress={handleAddProduct} style={styles.saveProdBtn}>
-              <Text style={styles.checkoutText}>Save Product</Text>
-            </Pressable>
-          </View>
-        </View>
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={{ gap: 12, paddingBottom: 4 }}
+            >
+              <GlassInput
+                value={prodName}
+                onChangeText={setProdName}
+                placeholder="Product / Item Name *"
+              />
+              <GlassInput
+                value={prodSku}
+                onChangeText={setProdSku}
+                placeholder="SKU / Barcode (optional)"
+              />
+              <GlassInput
+                value={prodPrice}
+                onChangeText={setProdPrice}
+                placeholder={`Unit Price (${user?.baseCurrency || "USD"}) *`}
+                keyboardType="decimal-pad"
+              />
+              <GlassInput
+                value={prodStock}
+                onChangeText={setProdStock}
+                placeholder="Opening Stock Quantity"
+                keyboardType="number-pad"
+              />
+              <GlassButton onPress={handleAddProduct} style={{ marginTop: 4 }}>
+                <Text style={styles.checkoutText}>Save Product</Text>
+              </GlassButton>
+            </ScrollView>
+          </GlassSheet>
+        </KeyboardAvoidingView>
       </Modal>
-    </SafeAreaView>
+    </LiquidScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: "#040508" },
-  header: { padding: 16, paddingBottom: 10 },
+  header: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 10 },
   headerRow: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
+    gap: 12,
     marginBottom: 12,
   },
-  addBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    backgroundColor: "#FACC15",
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 12,
-  },
-  addBtnText: { color: "#040508", fontSize: 12, fontWeight: "800" },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: "rgba(0,0,0,0.75)",
-    justifyContent: "flex-end",
-  },
-  modalCard: {
-    backgroundColor: "#0C101A",
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    padding: 22,
-    gap: 12,
-    borderTopWidth: 1,
-    borderColor: "#1E293B",
-  },
-  modalHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  modalTitle: { color: "#F8FAFC", fontSize: 17, fontWeight: "800" },
-  modalInput: {
-    backgroundColor: "#06080F",
-    borderWidth: 1,
-    borderColor: "#1E293B",
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    color: "#F8FAFC",
-    fontSize: 14,
-  },
-  saveProdBtn: {
-    backgroundColor: "#FACC15",
-    borderRadius: 14,
-    paddingVertical: 14,
-    alignItems: "center",
-    marginTop: 4,
-  },
-  title: { color: "#F8FAFC", fontSize: 22, fontWeight: "800" },
-  subtitle: { color: "#94A3B8", fontSize: 12, marginTop: 2, marginBottom: 12 },
-  search: {
-    backgroundColor: "#0C101A",
-    borderWidth: 1,
-    borderColor: "#1E293B",
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    color: "#F8FAFC",
-    fontSize: 14,
-  },
-  emptyBox: {
-    backgroundColor: "#0C101A",
-    borderWidth: 1,
-    borderColor: "#1E293B",
-    borderRadius: 16,
-    padding: 20,
-    marginTop: 10,
-  },
-  emptyText: { color: "#94A3B8", fontSize: 13, lineHeight: 19 },
+  headerTextWrap: { flex: 1, minWidth: 0 },
+  title: { color: GlassColors.text, fontSize: 24, fontWeight: "800", letterSpacing: -0.4 },
+  subtitle: { color: GlassColors.textSecondary, fontSize: 12, marginTop: 2 },
+  addPill: { paddingHorizontal: 13, paddingVertical: 8, flexShrink: 0 },
+  addBtnText: { color: GlassColors.accent, fontSize: 12.5, fontWeight: "800" },
+  search: { borderRadius: 999, paddingHorizontal: 16, paddingVertical: 11 },
+  emptyBox: { padding: 20, marginTop: 8 },
+  emptyText: { color: GlassColors.textSecondary, fontSize: 13, lineHeight: 19 },
   prodCard: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#0C101A",
-    borderWidth: 1,
-    borderColor: "#1E293B",
-    borderRadius: 14,
-    padding: 14,
-    marginBottom: 8,
+    gap: 10,
+    padding: 15,
+    marginBottom: 9,
   },
-  prodName: { color: "#F8FAFC", fontSize: 14, fontWeight: "700" },
-  prodMeta: { color: "#94A3B8", fontSize: 12, marginTop: 3 },
-  qtyControls: { flexDirection: "row", alignItems: "center", gap: 8 },
+  prodName: { color: GlassColors.text, fontSize: 14.5, fontWeight: "700" },
+  prodMeta: { color: GlassColors.textSecondary, fontSize: 12, marginTop: 3 },
+  qtyControls: { flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0 },
   qtyBtn: {
-    width: 30,
-    height: 30,
-    borderRadius: 8,
-    backgroundColor: "#1E293B",
+    width: 32,
+    height: 32,
+    borderRadius: 999,
+    backgroundColor: "rgba(255, 255, 255, 0.1)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.16)",
     alignItems: "center",
     justifyContent: "center",
   },
   qtyBtnAdd: {
-    width: 30,
-    height: 30,
-    borderRadius: 8,
-    backgroundColor: "#FACC15",
+    width: 32,
+    height: 32,
+    borderRadius: 999,
+    backgroundColor: GlassColors.accent,
     alignItems: "center",
     justifyContent: "center",
   },
-  qtyVal: { color: "#F8FAFC", fontSize: 14, fontWeight: "800", minWidth: 18, textAlign: "center" },
+  qtyVal: { color: GlassColors.text, fontSize: 14, fontWeight: "800", minWidth: 18, textAlign: "center" },
   cartDrawer: {
-    position: "absolute",
-    left: 12,
-    right: 12,
-    bottom: 12,
-    backgroundColor: "#0C101A",
-    borderWidth: 1,
-    borderColor: "#334155",
-    borderRadius: 20,
+    marginHorizontal: 12,
+    marginTop: 6,
     padding: 14,
     gap: 10,
   },
-  railRow: { flexDirection: "row", gap: 8 },
+  railRow: { flexDirection: "row", gap: 6 },
   railChip: {
     flex: 1,
-    paddingVertical: 7,
-    borderRadius: 10,
-    backgroundColor: "#06080F",
+    minWidth: 0,
+    paddingVertical: 8,
+    paddingHorizontal: 6,
+    borderRadius: 999,
+    backgroundColor: "rgba(255, 255, 255, 0.06)",
     borderWidth: 1,
-    borderColor: "#1E293B",
+    borderColor: "rgba(255, 255, 255, 0.12)",
     alignItems: "center",
   },
-  railChipActive: { backgroundColor: "rgba(250,204,21,0.15)", borderColor: "#FACC15" },
-  railText: { color: "#94A3B8", fontSize: 12, fontWeight: "700" },
-  railTextActive: { color: "#FACC15" },
-  customerInput: {
-    backgroundColor: "#06080F",
-    borderWidth: 1,
-    borderColor: "#1E293B",
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    color: "#F8FAFC",
-    fontSize: 13,
+  railChipActive: {
+    backgroundColor: "rgba(250, 204, 21, 0.18)",
+    borderColor: "rgba(250, 204, 21, 0.55)",
   },
-  checkoutBtn: {
+  railText: { color: GlassColors.textSecondary, fontSize: 12, fontWeight: "700" },
+  railTextActive: { color: GlassColors.accent },
+  customerInput: { paddingVertical: 10, borderRadius: 14 },
+  checkoutText: { color: GlassColors.accentDark, fontSize: 14, fontWeight: "800", flexShrink: 1 },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(3, 5, 12, 0.72)",
+    justifyContent: "flex-end",
+  },
+  modalHeader: {
     flexDirection: "row",
+    justifyContent: "space-between",
     alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    backgroundColor: "#FACC15",
-    borderRadius: 14,
-    paddingVertical: 14,
+    gap: 12,
   },
-  checkoutText: { color: "#040508", fontSize: 14, fontWeight: "800" },
+  modalTitle: { color: GlassColors.text, fontSize: 18, fontWeight: "800", flex: 1 },
+  closePill: { width: 32, height: 32, paddingHorizontal: 0, paddingVertical: 0 },
 });

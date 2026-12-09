@@ -4,16 +4,20 @@ import {
   Image,
   KeyboardAvoidingView,
   Platform,
-  Pressable,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from "react-native";
 import { Link } from "expo-router";
 import { useAuth } from "@/lib/auth-context";
+import {
+  GlassButton,
+  GlassCard,
+  GlassColors,
+  GlassInput,
+  LiquidScreen,
+} from "@/components/liquid-glass";
 
 export default function SignupScreen() {
   const { signup } = useAuth();
@@ -49,12 +53,16 @@ export default function SignupScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <LiquidScreen edges={["top", "bottom"]}>
       <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
         style={{ flex: 1 }}
       >
-        <ScrollView contentContainerStyle={styles.container}>
+        <ScrollView
+          contentContainerStyle={styles.container}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
           <View style={styles.header}>
             <Image
               source={require("@/assets/images/logo-dark.png")}
@@ -64,68 +72,57 @@ export default function SignupScreen() {
             <Text style={styles.subtitle}>Create your DoneAsap workspace</Text>
           </View>
 
-          <View style={styles.card}>
+          <GlassCard radius={28} style={styles.card}>
             <Text style={styles.cardTitle}>Get started free</Text>
 
             {error ? (
-              <View style={styles.errorBox}>
+              <GlassCard variant="danger" radius={14} style={styles.errorBox}>
                 <Text style={styles.errorText}>{error}</Text>
-              </View>
+              </GlassCard>
             ) : null}
 
             <Text style={styles.label}>FULL NAME</Text>
-            <TextInput
+            <GlassInput
               value={name}
               onChangeText={setName}
               placeholder="Jane Banda"
-              placeholderTextColor="#64748B"
-              style={styles.input}
             />
 
             <Text style={styles.label}>BUSINESS / COMPANY NAME</Text>
-            <TextInput
+            <GlassInput
               value={companyName}
               onChangeText={setCompanyName}
               placeholder="Acme Retail Studio"
-              placeholderTextColor="#64748B"
-              style={styles.input}
             />
 
             <Text style={styles.label}>WORK EMAIL</Text>
-            <TextInput
+            <GlassInput
               value={email}
               onChangeText={setEmail}
               placeholder="you@company.com"
-              placeholderTextColor="#64748B"
               autoCapitalize="none"
               keyboardType="email-address"
-              style={styles.input}
             />
 
             <Text style={styles.label}>PASSWORD</Text>
-            <TextInput
+            <GlassInput
               value={password}
               onChangeText={setPassword}
               placeholder="At least 6 characters"
-              placeholderTextColor="#64748B"
               secureTextEntry
-              style={styles.input}
             />
 
-            <Pressable
+            <GlassButton
               onPress={handleSignup}
               disabled={submitting}
-              style={({ pressed }) => [
-                styles.button,
-                (pressed || submitting) && styles.buttonDisabled,
-              ]}
+              style={{ marginTop: 22 }}
             >
               {submitting ? (
-                <ActivityIndicator color="#040508" />
+                <ActivityIndicator color={GlassColors.accentDark} />
               ) : (
                 <Text style={styles.buttonText}>Create Workspace</Text>
               )}
-            </Pressable>
+            </GlassButton>
 
             <View style={styles.footerRow}>
               <Text style={styles.footerText}>Already have an account? </Text>
@@ -133,64 +130,43 @@ export default function SignupScreen() {
                 Sign in
               </Link>
             </View>
-          </View>
+          </GlassCard>
         </ScrollView>
       </KeyboardAvoidingView>
-    </SafeAreaView>
+    </LiquidScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: "#040508" },
-  container: { flexGrow: 1, justifyContent: "center", padding: 24 },
-  header: { alignItems: "center", marginBottom: 24 },
-  logo: { width: 170, height: 40, marginBottom: 8 },
-  subtitle: { color: "#94A3B8", fontSize: 13 },
+  container: { flexGrow: 1, justifyContent: "center", paddingHorizontal: 20, paddingVertical: 24 },
+  header: { alignItems: "center", marginBottom: 20 },
+  logo: { width: 160, height: 38, marginBottom: 8 },
+  subtitle: { color: GlassColors.textSecondary, fontSize: 13, textAlign: "center" },
   card: {
-    backgroundColor: "#0C101A",
-    borderRadius: 24,
-    padding: 24,
-    borderWidth: 1,
-    borderColor: "#1E293B",
+    padding: 22,
   },
-  cardTitle: { color: "#F8FAFC", fontSize: 20, fontWeight: "800", marginBottom: 14 },
+  cardTitle: {
+    color: GlassColors.text,
+    fontSize: 21,
+    fontWeight: "800",
+    letterSpacing: -0.3,
+    marginBottom: 14,
+  },
   label: {
-    color: "#94A3B8",
-    fontSize: 11,
+    color: GlassColors.textMuted,
+    fontSize: 10.5,
     fontWeight: "700",
-    letterSpacing: 0.8,
+    letterSpacing: 0.9,
     marginBottom: 6,
-    marginTop: 10,
+    marginTop: 12,
   },
-  input: {
-    backgroundColor: "#06080F",
-    borderWidth: 1,
-    borderColor: "#1E293B",
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 13,
-    color: "#F8FAFC",
-    fontSize: 15,
-  },
-  button: {
-    backgroundColor: "#FACC15",
-    borderRadius: 14,
-    paddingVertical: 15,
-    alignItems: "center",
-    marginTop: 22,
-  },
-  buttonDisabled: { opacity: 0.7 },
-  buttonText: { color: "#040508", fontWeight: "800", fontSize: 15 },
+  buttonText: { color: GlassColors.accentDark, fontWeight: "800", fontSize: 15 },
   errorBox: {
-    backgroundColor: "rgba(239,68,68,0.12)",
-    borderColor: "rgba(239,68,68,0.35)",
-    borderWidth: 1,
-    borderRadius: 12,
     padding: 12,
-    marginBottom: 10,
+    marginBottom: 8,
   },
-  errorText: { color: "#FCA5A5", fontSize: 13 },
+  errorText: { color: GlassColors.danger, fontSize: 13 },
   footerRow: { flexDirection: "row", justifyContent: "center", marginTop: 18 },
-  footerText: { color: "#94A3B8", fontSize: 13 },
-  footerLink: { color: "#FACC15", fontSize: 13, fontWeight: "700" },
+  footerText: { color: GlassColors.textSecondary, fontSize: 13 },
+  footerLink: { color: GlassColors.accent, fontSize: 13, fontWeight: "700" },
 });

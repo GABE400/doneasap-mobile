@@ -2,12 +2,13 @@ import React, { useEffect, useState } from "react";
 import {
   Alert,
   FlatList,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
-  SafeAreaView,
+  ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from "react-native";
 import { Plus, X, FileText, Receipt, Wallet } from "lucide-react-native";
@@ -25,10 +26,21 @@ import {
   enqueueOfflineInvoiceCreate,
   enqueueOfflineQuoteCreate,
 } from "@/lib/sync";
+import {
+  GlassButton,
+  GlassCard,
+  GlassColors,
+  GlassInput,
+  GlassPill,
+  GlassSheet,
+  LiquidScreen,
+  useLiquidTabBottomPadding,
+} from "@/components/liquid-glass";
 
 type SubTab = "invoices" | "quotes" | "expenses";
 
 export default function FinanceScreen() {
+  const bottomPad = useLiquidTabBottomPadding();
   const { user, isOnline, syncVersion, triggerSync, refreshLocalCounters } = useAuth();
   const [activeTab, setActiveTab] = useState<SubTab>("invoices");
   const [invoices, setInvoices] = useState<LocalInvoice[]>([]);
@@ -100,26 +112,30 @@ export default function FinanceScreen() {
 
   const statusColor = (status: string) => {
     const s = status.toUpperCase();
-    if (s === "PAID" || s === "ACCEPTED") return "#34D399";
+    if (s === "PAID" || s === "ACCEPTED") return GlassColors.success;
     if (s === "OVERDUE") return "#F87171";
-    return "#FACC15";
+    return GlassColors.accent;
   };
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <LiquidScreen edges={["top"]}>
       <View style={styles.header}>
         <View style={styles.headerRow}>
-          <View>
-            <Text style={styles.title}>Finance</Text>
-            <Text style={styles.subtitle}>Invoices, Quotations &amp; Expenses (Offline-Ready)</Text>
+          <View style={styles.headerTextWrap}>
+            <Text style={styles.title} numberOfLines={1}>
+              Finance
+            </Text>
+            <Text style={styles.subtitle} numberOfLines={1}>
+              Invoices, Quotations &amp; Expenses (Offline-Ready)
+            </Text>
           </View>
-          <Pressable onPress={() => setModalOpen(true)} style={styles.addBtn}>
-            <Plus size={16} color="#040508" />
+          <GlassPill variant="accent" onPress={() => setModalOpen(true)} style={styles.addPill}>
+            <Plus size={15} color={GlassColors.accent} />
             <Text style={styles.addBtnText}>New</Text>
-          </Pressable>
+          </GlassPill>
         </View>
 
-        <View style={styles.segmentRow}>
+        <GlassCard radius={999} style={styles.segmentRow}>
           {(
             [
               { id: "invoices", label: `Invoices (${invoices.length})`, Icon: Receipt },
@@ -134,29 +150,42 @@ export default function FinanceScreen() {
                 onPress={() => setActiveTab(id)}
                 style={[styles.segmentBtn, active && styles.segmentBtnActive]}
               >
-                <Icon size={13} color={active ? "#040508" : "#94A3B8"} />
-                <Text style={[styles.segmentText, active && styles.segmentTextActive]}>{label}</Text>
+                <Icon
+                  size={13}
+                  color={active ? GlassColors.accentDark : GlassColors.textSecondary}
+                />
+                <Text
+                  style={[styles.segmentText, active && styles.segmentTextActive]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.78}
+                >
+                  {label}
+                </Text>
               </Pressable>
             );
           })}
-        </View>
+        </GlassCard>
       </View>
 
       {activeTab === "invoices" ? (
         <FlatList
           data={invoices}
           keyExtractor={(item) => item.id}
-          contentContainerStyle={styles.list}
+          contentContainerStyle={[styles.list, { paddingBottom: bottomPad }]}
+          showsVerticalScrollIndicator={false}
           ListEmptyComponent={
-            <View style={styles.emptyBox}>
+            <GlassCard variant="clear" radius={20} style={styles.emptyBox}>
               <Text style={styles.emptyText}>No invoices yet. Tap New to draft one offline.</Text>
-            </View>
+            </GlassCard>
           }
           renderItem={({ item }) => (
-            <View style={styles.card}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.cardTitle}>{item.client_name}</Text>
-                <Text style={styles.cardSub}>
+            <GlassCard radius={20} style={styles.card}>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={styles.cardTitle} numberOfLines={1}>
+                  {item.client_name}
+                </Text>
+                <Text style={styles.cardSub} numberOfLines={1}>
                   {item.invoice_number} ·{" "}
                   <Text style={{ color: statusColor(item.status), fontWeight: "700" }}>
                     {item.status}
@@ -166,24 +195,27 @@ export default function FinanceScreen() {
               <Text style={styles.amount}>
                 {item.currency} {Number(item.amount || 0).toLocaleString()}
               </Text>
-            </View>
+            </GlassCard>
           )}
         />
       ) : activeTab === "quotes" ? (
         <FlatList
           data={quotes}
           keyExtractor={(item) => item.id}
-          contentContainerStyle={styles.list}
+          contentContainerStyle={[styles.list, { paddingBottom: bottomPad }]}
+          showsVerticalScrollIndicator={false}
           ListEmptyComponent={
-            <View style={styles.emptyBox}>
+            <GlassCard variant="clear" radius={20} style={styles.emptyBox}>
               <Text style={styles.emptyText}>No quotations yet. Tap New to create one offline.</Text>
-            </View>
+            </GlassCard>
           }
           renderItem={({ item }) => (
-            <View style={styles.card}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.cardTitle}>{item.client_name}</Text>
-                <Text style={styles.cardSub}>
+            <GlassCard radius={20} style={styles.card}>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={styles.cardTitle} numberOfLines={1}>
+                  {item.client_name}
+                </Text>
+                <Text style={styles.cardSub} numberOfLines={1}>
                   {item.quote_number} ·{" "}
                   <Text style={{ color: statusColor(item.status), fontWeight: "700" }}>
                     {item.status}
@@ -193,195 +225,165 @@ export default function FinanceScreen() {
               <Text style={styles.amount}>
                 {item.currency} {Number(item.amount || 0).toLocaleString()}
               </Text>
-            </View>
+            </GlassCard>
           )}
         />
       ) : (
         <FlatList
           data={expenses}
           keyExtractor={(item) => item.id}
-          contentContainerStyle={styles.list}
+          contentContainerStyle={[styles.list, { paddingBottom: bottomPad }]}
+          showsVerticalScrollIndicator={false}
           ListEmptyComponent={
-            <View style={styles.emptyBox}>
+            <GlassCard variant="clear" radius={20} style={styles.emptyBox}>
               <Text style={styles.emptyText}>No expenses logged yet. Tap New to log an expense.</Text>
-            </View>
+            </GlassCard>
           }
           renderItem={({ item }) => (
-            <View style={styles.card}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.cardTitle}>{item.vendor}</Text>
-                <Text style={styles.cardSub}>
+            <GlassCard radius={20} style={styles.card}>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={styles.cardTitle} numberOfLines={1}>
+                  {item.vendor}
+                </Text>
+                <Text style={styles.cardSub} numberOfLines={1}>
                   {item.category || "Operations"} · {item.date || "Recent"}
                 </Text>
               </View>
-              <Text style={[styles.amount, { color: "#FCA5A5" }]}>
+              <Text style={[styles.amount, { color: GlassColors.danger }]}>
                 -{item.currency} {Number(item.amount || 0).toLocaleString()}
               </Text>
-            </View>
+            </GlassCard>
           )}
         />
       )}
 
-      <Modal visible={modalOpen} transparent animationType="slide">
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
+      <Modal
+        visible={modalOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setModalOpen(false)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={styles.modalBackdrop}
+        >
+          <GlassSheet>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>
+              <Text style={styles.modalTitle} numberOfLines={1}>
                 {activeTab === "invoices"
                   ? "New Invoice (Offline-Ready)"
                   : activeTab === "quotes"
                   ? "New Quotation (Offline-Ready)"
                   : "Log Expense (Offline-Ready)"}
               </Text>
-              <Pressable onPress={() => setModalOpen(false)}>
-                <X size={20} color="#94A3B8" />
-              </Pressable>
+              <GlassPill onPress={() => setModalOpen(false)} style={styles.closePill}>
+                <X size={16} color={GlassColors.text} />
+              </GlassPill>
             </View>
 
-            <TextInput
-              value={partyName}
-              onChangeText={setPartyName}
-              placeholder={activeTab === "expenses" ? "Vendor / Supplier *" : "Client Name *"}
-              placeholderTextColor="#64748B"
-              style={styles.input}
-            />
-            {activeTab !== "expenses" ? (
-              <TextInput
-                value={email}
-                onChangeText={setEmail}
-                placeholder="Client Email (optional)"
-                placeholderTextColor="#64748B"
-                keyboardType="email-address"
-                autoCapitalize="none"
-                style={styles.input}
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={{ gap: 12, paddingBottom: 4 }}
+            >
+              <GlassInput
+                value={partyName}
+                onChangeText={setPartyName}
+                placeholder={activeTab === "expenses" ? "Vendor / Supplier *" : "Client Name *"}
               />
-            ) : (
-              <TextInput
-                value={category}
-                onChangeText={setCategory}
-                placeholder="Category (e.g. Fuel, Hosting, Rent)"
-                placeholderTextColor="#64748B"
-                style={styles.input}
+              {activeTab !== "expenses" ? (
+                <GlassInput
+                  value={email}
+                  onChangeText={setEmail}
+                  placeholder="Client Email (optional)"
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                />
+              ) : (
+                <GlassInput
+                  value={category}
+                  onChangeText={setCategory}
+                  placeholder="Category (e.g. Fuel, Hosting, Rent)"
+                />
+              )}
+              <GlassInput
+                value={amount}
+                onChangeText={setAmount}
+                placeholder={`Amount (${currency}) *`}
+                keyboardType="decimal-pad"
               />
-            )}
-            <TextInput
-              value={amount}
-              onChangeText={setAmount}
-              placeholder={`Amount (${currency}) *`}
-              placeholderTextColor="#64748B"
-              keyboardType="decimal-pad"
-              style={styles.input}
-            />
-            <TextInput
-              value={notes}
-              onChangeText={setNotes}
-              placeholder="Line item description / notes"
-              placeholderTextColor="#64748B"
-              multiline
-              style={[styles.input, { minHeight: 72, textAlignVertical: "top" }]}
-            />
-            <Pressable onPress={handleSave} style={styles.saveBtn}>
-              <Text style={styles.saveBtnText}>Save &amp; Queue Sync</Text>
-            </Pressable>
-          </View>
-        </View>
+              <GlassInput
+                value={notes}
+                onChangeText={setNotes}
+                placeholder="Line item description / notes"
+                multiline
+                style={{ minHeight: 76, textAlignVertical: "top" }}
+              />
+              <GlassButton onPress={handleSave} style={{ marginTop: 4 }}>
+                <Text style={styles.saveBtnText}>Save &amp; Sync</Text>
+              </GlassButton>
+            </ScrollView>
+          </GlassSheet>
+        </KeyboardAvoidingView>
       </Modal>
-    </SafeAreaView>
+    </LiquidScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: "#040508" },
-  header: { padding: 16, paddingBottom: 10 },
+  header: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 10 },
   headerRow: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
+    gap: 12,
     marginBottom: 12,
   },
-  title: { color: "#F8FAFC", fontSize: 22, fontWeight: "800" },
-  subtitle: { color: "#94A3B8", fontSize: 12, marginTop: 2 },
-  addBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    backgroundColor: "#FACC15",
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 12,
-  },
-  addBtnText: { color: "#040508", fontSize: 13, fontWeight: "800" },
-  segmentRow: { flexDirection: "row", gap: 6 },
+  headerTextWrap: { flex: 1, minWidth: 0 },
+  title: { color: GlassColors.text, fontSize: 24, fontWeight: "800", letterSpacing: -0.4 },
+  subtitle: { color: GlassColors.textSecondary, fontSize: 12, marginTop: 2 },
+  addPill: { paddingHorizontal: 14, paddingVertical: 8, flexShrink: 0 },
+  addBtnText: { color: GlassColors.accent, fontSize: 12.5, fontWeight: "800" },
+  segmentRow: { flexDirection: "row", padding: 4, gap: 4 },
   segmentBtn: {
     flex: 1,
+    minWidth: 0,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 5,
+    gap: 4,
     paddingVertical: 9,
-    borderRadius: 12,
-    backgroundColor: "#0C101A",
-    borderWidth: 1,
-    borderColor: "#1E293B",
+    paddingHorizontal: 6,
+    borderRadius: 999,
   },
-  segmentBtnActive: { backgroundColor: "#FACC15", borderColor: "#FACC15" },
-  segmentText: { color: "#94A3B8", fontSize: 11, fontWeight: "700" },
-  segmentTextActive: { color: "#040508" },
-  list: { paddingHorizontal: 16, paddingBottom: 40 },
-  emptyBox: {
-    backgroundColor: "#0C101A",
-    borderWidth: 1,
-    borderColor: "#1E293B",
-    borderRadius: 16,
-    padding: 20,
-    marginTop: 10,
-  },
-  emptyText: { color: "#94A3B8", fontSize: 13 },
+  segmentBtnActive: { backgroundColor: GlassColors.accent },
+  segmentText: { color: GlassColors.textSecondary, fontSize: 11, fontWeight: "700", flexShrink: 1 },
+  segmentTextActive: { color: GlassColors.accentDark, fontWeight: "800" },
+  list: { paddingHorizontal: 16 },
+  emptyBox: { padding: 20, marginTop: 8 },
+  emptyText: { color: GlassColors.textSecondary, fontSize: 13 },
   card: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#0C101A",
-    borderWidth: 1,
-    borderColor: "#1E293B",
-    borderRadius: 14,
-    padding: 14,
-    marginBottom: 8,
+    gap: 12,
+    padding: 15,
+    marginBottom: 9,
   },
-  cardTitle: { color: "#F8FAFC", fontSize: 14, fontWeight: "700" },
-  cardSub: { color: "#94A3B8", fontSize: 11, marginTop: 3 },
-  amount: { color: "#FACC15", fontSize: 14, fontWeight: "800" },
+  cardTitle: { color: GlassColors.text, fontSize: 14.5, fontWeight: "700" },
+  cardSub: { color: GlassColors.textSecondary, fontSize: 11.5, marginTop: 3 },
+  amount: { color: GlassColors.accent, fontSize: 14.5, fontWeight: "800", flexShrink: 0 },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: "rgba(0,0,0,0.75)",
+    backgroundColor: "rgba(3, 5, 12, 0.72)",
     justifyContent: "flex-end",
   },
-  modalCard: {
-    backgroundColor: "#0C101A",
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    padding: 22,
-    gap: 12,
-    borderTopWidth: 1,
-    borderColor: "#1E293B",
-  },
-  modalHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  modalTitle: { color: "#F8FAFC", fontSize: 16, fontWeight: "800" },
-  input: {
-    backgroundColor: "#06080F",
-    borderWidth: 1,
-    borderColor: "#1E293B",
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    color: "#F8FAFC",
-    fontSize: 14,
-  },
-  saveBtn: {
-    backgroundColor: "#FACC15",
-    borderRadius: 14,
-    paddingVertical: 14,
+  modalHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
     alignItems: "center",
-    marginTop: 4,
+    gap: 12,
   },
-  saveBtnText: { color: "#040508", fontSize: 15, fontWeight: "800" },
+  modalTitle: { color: GlassColors.text, fontSize: 17, fontWeight: "800", flex: 1 },
+  closePill: { width: 32, height: 32, paddingHorizontal: 0, paddingVertical: 0 },
+  saveBtnText: { color: GlassColors.accentDark, fontSize: 15, fontWeight: "800" },
 });

@@ -2,7 +2,9 @@ import React, { useEffect } from "react";
 import { ActivityIndicator, View } from "react-native";
 import { Stack, useRouter, useSegments } from "expo-router";
 import { StatusBar } from "expo-status-bar";
+import { SafeAreaProvider, initialWindowMetrics } from "react-native-safe-area-context";
 import { AuthProvider, useAuth } from "@/lib/auth-context";
+import { GlassColors, LiquidBackdrop } from "@/components/liquid-glass";
 
 function AuthGate() {
   const { user, isLoading } = useAuth();
@@ -24,12 +26,13 @@ function AuthGate() {
       <View
         style={{
           flex: 1,
-          backgroundColor: "#040508",
+          backgroundColor: GlassColors.bg,
           alignItems: "center",
           justifyContent: "center",
         }}
       >
-        <ActivityIndicator size="large" color="#FACC15" />
+        <LiquidBackdrop />
+        <ActivityIndicator size="large" color={GlassColors.accent} />
       </View>
     );
   }
@@ -38,10 +41,17 @@ function AuthGate() {
     <Stack
       screenOptions={{
         headerShown: false,
-        contentStyle: { backgroundColor: "#040508" },
+        contentStyle: { backgroundColor: GlassColors.bg },
       }}
     >
       <Stack.Screen name="(tabs)" />
+      <Stack.Screen
+        name="billing"
+        options={{
+          presentation: "modal",
+          animation: "slide_from_bottom",
+        }}
+      />
       <Stack.Screen name="login" />
       <Stack.Screen name="signup" />
     </Stack>
@@ -50,9 +60,11 @@ function AuthGate() {
 
 export default function RootLayout() {
   return (
-    <AuthProvider>
-      <StatusBar style="light" />
-      <AuthGate />
-    </AuthProvider>
+    <SafeAreaProvider initialMetrics={initialWindowMetrics}>
+      <AuthProvider>
+        <StatusBar style="light" />
+        <AuthGate />
+      </AuthProvider>
+    </SafeAreaProvider>
   );
 }
