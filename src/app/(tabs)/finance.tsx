@@ -24,10 +24,16 @@ import {
   Share2,
   CheckCircle2,
   WifiOff,
+  Eye,
+  Download,
+  Trash2,
+  Save,
+  ArrowRightLeft,
 } from "lucide-react-native";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import {
+  deleteLocalRecord,
   listLocalExpenses,
   listLocalInvoices,
   listLocalQuotes,
@@ -41,9 +47,15 @@ import {
   enqueueOfflineQuoteCreate,
 } from "@/lib/sync";
 import {
+  downloadContractPdf,
+  downloadRemotePdf,
+  viewRemoteDocument,
+} from "@/lib/documents";
+import {
   GlassButton,
   GlassCard,
   GlassColors,
+  GlassGroup,
   GlassInput,
   GlassPill,
   GlassSheet,
@@ -61,6 +73,7 @@ interface RemoteContract {
   value?: string;
   currency?: string;
   status?: string;
+  content?: string;
   signing_token?: string | null;
   signed_at?: string | null;
 }
@@ -75,6 +88,7 @@ export default function FinanceScreen() {
   const [contracts, setContracts] = useState<RemoteContract[]>([]);
   const [loadingContracts, setLoadingContracts] = useState(false);
 
+  // Create Modal
   const [modalOpen, setModalOpen] = useState(false);
   const [partyName, setPartyName] = useState("");
   const [email, setEmail] = useState("");
@@ -82,11 +96,30 @@ export default function FinanceScreen() {
   const [category, setCategory] = useState("Operations");
   const [notes, setNotes] = useState("");
 
-  // Invoice Payment & Share Modal
+  // Invoice Detail / Edit / Payment / Download Modal
   const [selectedInvoice, setSelectedInvoice] = useState<LocalInvoice | null>(null);
+  const [invEditClient, setInvEditClient] = useState("");
+  const [invEditAmount, setInvEditAmount] = useState("");
+  const [invEditNotes, setInvEditNotes] = useState("");
   const [paymentAmount, setPaymentAmount] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("Mobile Money / Bank Transfer");
-  const [recordingPayment, setRecordingPayment] = useState(false);
+  const [busyInvoice, setBusyInvoice] = useState(false);
+
+  // Quote Detail / Edit / Download / Convert Modal
+  const [selectedQuote, setSelectedQuote] = useState<LocalQuote | null>(null);
+  const [qtEditClient, setQtEditClient] = useState("");
+  const [qtEditAmount, setQtEditAmount] = useState("");
+  const [qtEditNotes, setQtEditNotes] = useState("");
+  const [busyQuote, setBusyQuote] = useState(false);
+
+  // Contract View / Edit / Download / Delete Modal
+  const [selectedContract, setSelectedContract] = useState<RemoteContract | null>(null);
+  const [ctrEditTitle, setCtrEditTitle] = useState("");
+  const [ctrEditValue, setCtrEditValue] = useState("");
+  const [ctrEditContent, setCtrEditContent] = useState("");
+  const [busyContract, setBusyContract] = useState(false);
+
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
 
   useEffect(() => {
     Promise.all([listLocalInvoices(), listLocalQuotes(), listLocalExpenses()])
@@ -119,77 +152,7 @@ export default function FinanceScreen() {
 
   const currency = user?.baseCurrency || "USD";
 
-  const handleShareContractLink = async (contract: RemoteContract) => {
-    if (!contract.signing_token) {
-      Alert.alert("No Signing Link", "Open this contract on doneasap.app to generate a signing link.");
-      return;
-    }
-    const signUrl = `https://doneasap.app/sign/${contract.signing_token}`;
-    await Share.share({
-      title: `${contract.title} — Client E-Signature`,
-      message: `Hi ${contract.client}, please review and sign "${contract.title}" (${contract.value || "Agreement"}) securely here:\n${signUrl}`,
-      url: signUrl,
-    }).catch(() => {});
-  };
-
-  const handleShareInvoice = async (inv: LocalInvoice) => {
-    await Share.share({
-      title: `Invoice ${inv.invoice_number}`,
-      message: `Invoice ${inv.invoice_number} for ${inv.client_name}\nAmount: ${inv.currency} ${Number(inv.amount || 0).toLocaleString()}\nStatus: ${inv.status}\nSent via DoneAsap`,
-    }).catch(() => {});
-  };
-
-  const handleRecordPayment = async (markFull: boolean) => {
-    if (!selectedInvoice) return;
-    if (!isOnline) {
-      Alert.alert("Offline", "Reconnect to the internet to record invoice payments.");
-      return;
-    }
-    if (selectedInvoice.id.startsWith("local_")) {
-      Alert.alert("Syncing Invoice", "Tap Sync first so this offline invoice gets a cloud ID before recording payment.");
-      return;
-    }
-
-    let payload: Record<string, unknown>;
-    if (markFull) {
-      payload = { status: "PAID", paymentMethod: paymentMethod.trim() || "Bank Transfer" };
-    } else {
-      const parsed = Number(paymentAmount.replace(/[^0-9.]/g, ""));
-      if (!Number.isFinite(parsed) || parsed <= 0) {
-        Alert.alert("Invalid Amount", "Enter a valid partial payment amount greater than 0.");
-        return;
-      }
-      payload = {
-        paymentAmount: parsed,
-        paymentMethod: paymentMethod.trim() || "Bank Transfer",
-      };
-    }
-
-    setRecordingPayment(true);
-    try {
-      const res = await apiFetch(`/api/invoices/${selectedInvoice.id}`, {
-        method: "PATCH",
-        body: JSON.stringify(payload),
-      });
-      if (!res.ok) {
-        Alert.alert("Payment Error", res.error || "Could not record invoice payment.");
-        return;
-      }
-      setSelectedInvoice(null);
-      setPaymentAmount("");
-      await triggerSync().catch(() => {});
-      Alert.alert(
-        markFull ? "Invoice Marked Paid" : "Payment Recorded",
-        markFull
-          ? `${selectedInvoice.invoice_number} is now marked PAID and synced.`
-          : `Partial payment recorded on ${selectedInvoice.invoice_number}.`
-      );
-    } finally {
-      setRecordingPayment(false);
-    }
-  };
-
-  const handleSave = async () => {
+  const handleSaveNew = async () => {
     const numAmt = Number(amount.replace(/[^0-9.]/g, ""));
     if (!partyName.trim() || !Number.isFinite(numAmt) || numAmt <= 0) {
       Alert.alert("Missing Fields", "Enter a name/vendor and a valid amount greater than 0.");
@@ -233,9 +196,338 @@ export default function FinanceScreen() {
     }
   };
 
+  // --- Invoice Handlers ---
+  const openInvoiceSheet = (inv: LocalInvoice) => {
+    setSelectedInvoice(inv);
+    setInvEditClient(inv.client_name || "");
+    setInvEditAmount(String(inv.amount ?? ""));
+    setInvEditNotes(inv.notes || "");
+    setPaymentAmount("");
+  };
+
+  const handleUpdateInvoice = async () => {
+    if (!selectedInvoice) return;
+    if (!isOnline || selectedInvoice.id.startsWith("local_")) {
+      Alert.alert("Sync Required", "Connect online and sync first before editing this invoice.");
+      return;
+    }
+    const numAmt = Number(invEditAmount.replace(/[^0-9.]/g, ""));
+    if (!invEditClient.trim() || !Number.isFinite(numAmt) || numAmt <= 0) {
+      Alert.alert("Invalid Input", "Enter a valid client name and amount > 0.");
+      return;
+    }
+    setBusyInvoice(true);
+    try {
+      const res = await apiFetch(`/api/invoices/${selectedInvoice.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          clientName: invEditClient.trim(),
+          amount: numAmt,
+          notes: invEditNotes.trim(),
+        }),
+      });
+      if (!res.ok) {
+        Alert.alert("Update Failed", res.error || "Could not update invoice.");
+        return;
+      }
+      setSelectedInvoice(null);
+      await triggerSync().catch(() => {});
+      Alert.alert("Invoice Updated", "Changes saved and synced.");
+    } finally {
+      setBusyInvoice(false);
+    }
+  };
+
+  const handleRecordPayment = async (markFull: boolean) => {
+    if (!selectedInvoice) return;
+    if (!isOnline || selectedInvoice.id.startsWith("local_")) {
+      Alert.alert("Sync Required", "Connect online and sync first before recording payment.");
+      return;
+    }
+    let payload: Record<string, unknown>;
+    if (markFull) {
+      payload = { status: "PAID", paymentMethod: paymentMethod.trim() || "Bank Transfer" };
+    } else {
+      const parsed = Number(paymentAmount.replace(/[^0-9.]/g, ""));
+      if (!Number.isFinite(parsed) || parsed <= 0) {
+        Alert.alert("Invalid Amount", "Enter a valid partial payment amount > 0.");
+        return;
+      }
+      payload = { paymentAmount: parsed, paymentMethod: paymentMethod.trim() || "Bank Transfer" };
+    }
+    setBusyInvoice(true);
+    try {
+      const res = await apiFetch(`/api/invoices/${selectedInvoice.id}`, {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        Alert.alert("Payment Error", res.error || "Could not record invoice payment.");
+        return;
+      }
+      setSelectedInvoice(null);
+      await triggerSync().catch(() => {});
+      Alert.alert(markFull ? "Invoice Marked Paid" : "Payment Recorded", "Synced with DoneAsap.");
+    } finally {
+      setBusyInvoice(false);
+    }
+  };
+
+  const handleDeleteInvoice = () => {
+    if (!selectedInvoice) return;
+    Alert.alert(
+      `Delete ${selectedInvoice.invoice_number}?`,
+      "This permanently removes the invoice.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: async () => {
+            if (!selectedInvoice.id.startsWith("local_")) {
+              if (!isOnline) {
+                Alert.alert("Offline", "Reconnect to delete synced invoices.");
+                return;
+              }
+              setBusyInvoice(true);
+              const res = await apiFetch(`/api/invoices/${selectedInvoice.id}`, {
+                method: "DELETE",
+              });
+              setBusyInvoice(false);
+              if (!res.ok) {
+                Alert.alert("Delete Failed", res.error || "Could not delete invoice.");
+                return;
+              }
+            }
+            await deleteLocalRecord("invoices", selectedInvoice.id);
+            setSelectedInvoice(null);
+            await refreshLocalCounters();
+          },
+        },
+      ]
+    );
+  };
+
+  // --- Quote Handlers ---
+  const openQuoteSheet = (qt: LocalQuote) => {
+    setSelectedQuote(qt);
+    setQtEditClient(qt.client_name || "");
+    setQtEditAmount(String(qt.amount ?? ""));
+    setQtEditNotes(qt.notes || "");
+  };
+
+  const handleUpdateQuote = async () => {
+    if (!selectedQuote) return;
+    if (!isOnline || selectedQuote.id.startsWith("local_")) {
+      Alert.alert("Sync Required", "Connect online and sync first before editing this quote.");
+      return;
+    }
+    const numAmt = Number(qtEditAmount.replace(/[^0-9.]/g, ""));
+    if (!qtEditClient.trim() || !Number.isFinite(numAmt) || numAmt <= 0) {
+      Alert.alert("Invalid Input", "Enter a valid client name and amount > 0.");
+      return;
+    }
+    setBusyQuote(true);
+    try {
+      const res = await apiFetch(`/api/quotes/${selectedQuote.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          clientName: qtEditClient.trim(),
+          amount: numAmt,
+          notes: qtEditNotes.trim(),
+        }),
+      });
+      if (!res.ok) {
+        Alert.alert("Update Failed", res.error || "Could not update quote.");
+        return;
+      }
+      setSelectedQuote(null);
+      await triggerSync().catch(() => {});
+      Alert.alert("Quote Updated", "Changes saved and synced.");
+    } finally {
+      setBusyQuote(false);
+    }
+  };
+
+  const handleConvertQuoteToInvoice = async () => {
+    if (!selectedQuote) return;
+    if (!isOnline || selectedQuote.id.startsWith("local_")) {
+      Alert.alert("Sync Required", "Connect online and sync first to convert this quote.");
+      return;
+    }
+    setBusyQuote(true);
+    try {
+      const res = await apiFetch(`/api/quotes/${selectedQuote.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status: "convert_to_invoice" }),
+      });
+      if (!res.ok) {
+        Alert.alert("Conversion Failed", res.error || "Could not convert quote to invoice.");
+        return;
+      }
+      setSelectedQuote(null);
+      await triggerSync().catch(() => {});
+      Alert.alert("Converted!", "A new invoice has been generated from this quotation.");
+    } finally {
+      setBusyQuote(false);
+    }
+  };
+
+  const handleDeleteQuote = () => {
+    if (!selectedQuote) return;
+    Alert.alert(
+      `Delete ${selectedQuote.quote_number}?`,
+      "This permanently removes this quotation.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: async () => {
+            if (!selectedQuote.id.startsWith("local_")) {
+              if (!isOnline) {
+                Alert.alert("Offline", "Reconnect to delete synced quotes.");
+                return;
+              }
+              setBusyQuote(true);
+              const res = await apiFetch(`/api/quotes/${selectedQuote.id}`, {
+                method: "DELETE",
+              });
+              setBusyQuote(false);
+              if (!res.ok) {
+                Alert.alert("Delete Failed", res.error || "Could not delete quote.");
+                return;
+              }
+            }
+            await deleteLocalRecord("quotes", selectedQuote.id);
+            setSelectedQuote(null);
+            await refreshLocalCounters();
+          },
+        },
+      ]
+    );
+  };
+
+  // --- Expense Delete ---
+  const handleDeleteExpense = (exp: LocalExpense) => {
+    Alert.alert(
+      `Delete expense "${exp.vendor}"?`,
+      `${exp.currency} ${Number(exp.amount || 0).toLocaleString()} will be permanently removed.`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: async () => {
+            if (!exp.id.startsWith("local_")) {
+              if (!isOnline) {
+                Alert.alert("Offline", "Reconnect to delete synced expenses.");
+                return;
+              }
+              const res = await apiFetch(`/api/expenses/${exp.id}`, { method: "DELETE" });
+              if (!res.ok) {
+                Alert.alert("Delete Failed", res.error || "Could not delete expense.");
+                return;
+              }
+            }
+            await deleteLocalRecord("expenses", exp.id);
+            await refreshLocalCounters();
+          },
+        },
+      ]
+    );
+  };
+
+  // --- Contract Handlers ---
+  const openContractSheet = (contract: RemoteContract) => {
+    setSelectedContract(contract);
+    setCtrEditTitle(contract.title || "");
+    setCtrEditValue(contract.value || "");
+    setCtrEditContent(contract.content || "");
+  };
+
+  const handleSaveContract = async () => {
+    if (!selectedContract) return;
+    setBusyContract(true);
+    try {
+      const res = await apiFetch(`/api/contracts/${selectedContract.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          title: ctrEditTitle.trim() || selectedContract.title,
+          value: ctrEditValue.trim() || selectedContract.value,
+          content: ctrEditContent.trim(),
+        }),
+      });
+      if (!res.ok) {
+        Alert.alert("Save Failed", res.error || "Could not update contract.");
+        return;
+      }
+      setSelectedContract(null);
+      await loadContracts();
+      Alert.alert("Contract Saved", "Updated contract document and SHA-256 hash.");
+    } finally {
+      setBusyContract(false);
+    }
+  };
+
+  const handleDeleteContract = () => {
+    if (!selectedContract) return;
+    Alert.alert(
+      `Delete "${selectedContract.title}"?`,
+      "This permanently removes the contract and disables its e-signature link.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: async () => {
+            setBusyContract(true);
+            const res = await apiFetch(`/api/contracts/${selectedContract.id}`, {
+              method: "DELETE",
+            });
+            setBusyContract(false);
+            if (!res.ok) {
+              Alert.alert("Delete Failed", res.error || "Could not delete contract.");
+              return;
+            }
+            setSelectedContract(null);
+            await loadContracts();
+          },
+        },
+      ]
+    );
+  };
+
+  const handleShareContractLink = async (contract: RemoteContract) => {
+    if (!contract.signing_token) {
+      Alert.alert("No Signing Link", "Open this contract on doneasap.app to generate a signing link.");
+      return;
+    }
+    const signUrl = `https://doneasap.app/sign/${contract.signing_token}`;
+    await Share.share({
+      title: `${contract.title} — Client E-Signature`,
+      message: `Hi ${contract.client}, please review and sign "${contract.title}" (${contract.value || "Agreement"}) securely here:\n${signUrl}`,
+      url: signUrl,
+    }).catch(() => {});
+  };
+
+  const handleDownloadPdf = async (
+    kind: "invoices" | "quotes",
+    id: string,
+    title: string
+  ) => {
+    setDownloadingPdf(true);
+    try {
+      await downloadRemotePdf(kind, id, title);
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
+
   const statusColor = (status: string) => {
     const s = status.toUpperCase();
-    if (s === "PAID" || s === "ACCEPTED" || s === "SIGNED") return GlassColors.success;
+    if (s === "PAID" || s === "ACCEPTED" || s === "SIGNED" || s === "CONVERTED")
+      return GlassColors.success;
     if (s === "OVERDUE" || s === "DECLINED") return "#F87171";
     return GlassColors.accent;
   };
@@ -307,10 +599,7 @@ export default function FinanceScreen() {
           }
           renderItem={({ item }) => (
             <Pressable
-              onPress={() => {
-                setSelectedInvoice(item);
-                setPaymentAmount("");
-              }}
+              onPress={() => openInvoiceSheet(item)}
               style={({ pressed }) => [pressed && { opacity: 0.85 }]}
             >
               <GlassCard radius={20} interactive style={styles.card}>
@@ -323,7 +612,7 @@ export default function FinanceScreen() {
                     <Text style={{ color: statusColor(item.status), fontWeight: "700" }}>
                       {item.status}
                     </Text>
-                    {" · Tap for payment"}
+                    {" · View / PDF / Edit"}
                   </Text>
                 </View>
                 <Text style={styles.amount}>
@@ -345,22 +634,28 @@ export default function FinanceScreen() {
             </GlassCard>
           }
           renderItem={({ item }) => (
-            <GlassCard radius={20} style={styles.card}>
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={styles.cardTitle} numberOfLines={1}>
-                  {item.client_name}
-                </Text>
-                <Text style={styles.cardSub} numberOfLines={1}>
-                  {item.quote_number} ·{" "}
-                  <Text style={{ color: statusColor(item.status), fontWeight: "700" }}>
-                    {item.status}
+            <Pressable
+              onPress={() => openQuoteSheet(item)}
+              style={({ pressed }) => [pressed && { opacity: 0.85 }]}
+            >
+              <GlassCard radius={20} interactive style={styles.card}>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={styles.cardTitle} numberOfLines={1}>
+                    {item.client_name}
                   </Text>
+                  <Text style={styles.cardSub} numberOfLines={1}>
+                    {item.quote_number} ·{" "}
+                    <Text style={{ color: statusColor(item.status), fontWeight: "700" }}>
+                      {item.status}
+                    </Text>
+                    {" · View / PDF / Edit"}
+                  </Text>
+                </View>
+                <Text style={styles.amount}>
+                  {item.currency} {Number(item.amount || 0).toLocaleString()}
                 </Text>
-              </View>
-              <Text style={styles.amount}>
-                {item.currency} {Number(item.amount || 0).toLocaleString()}
-              </Text>
-            </GlassCard>
+              </GlassCard>
+            </Pressable>
           )}
         />
       ) : activeTab === "expenses" ? (
@@ -387,6 +682,13 @@ export default function FinanceScreen() {
               <Text style={[styles.amount, { color: GlassColors.danger }]}>
                 -{item.currency} {Number(item.amount || 0).toLocaleString()}
               </Text>
+              <Pressable
+                onPress={() => handleDeleteExpense(item)}
+                hitSlop={10}
+                style={styles.trashIconBtn}
+              >
+                <Trash2 size={15} color={GlassColors.danger} />
+              </Pressable>
             </GlassCard>
           )}
         />
@@ -395,8 +697,8 @@ export default function FinanceScreen() {
           <WifiOff size={22} color={GlassColors.warning} />
           <Text style={styles.offlineTitle}>Internet Required for Contracts</Text>
           <Text style={styles.offlineText}>
-            Contracts &amp; client e-signature links sync live from doneasap.app. Reconnect to view
-            or share signing links.
+            Contracts &amp; client e-signature links sync live from doneasap.app. Reconnect to view,
+            edit, or download PDFs.
           </Text>
         </GlassCard>
       ) : (
@@ -424,40 +726,48 @@ export default function FinanceScreen() {
             )
           }
           renderItem={({ item }) => (
-            <GlassCard radius={20} style={styles.contractCard}>
-              <View style={styles.contractTop}>
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={styles.cardTitle} numberOfLines={1}>
-                    {item.title}
-                  </Text>
-                  <Text style={styles.cardSub} numberOfLines={1}>
-                    {item.client} · {item.type || "SOW"} ·{" "}
-                    <Text style={{ color: statusColor(item.status || "DRAFT"), fontWeight: "700" }}>
-                      {(item.status || "DRAFT").replace("_", " ").toUpperCase()}
+            <Pressable
+              onPress={() => openContractSheet(item)}
+              style={({ pressed }) => [pressed && { opacity: 0.85 }]}
+            >
+              <GlassCard radius={20} interactive style={styles.contractCard}>
+                <View style={styles.contractTop}>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.cardTitle} numberOfLines={1}>
+                      {item.title}
                     </Text>
-                  </Text>
+                    <Text style={styles.cardSub} numberOfLines={1}>
+                      {item.client} · {item.type || "SOW"} ·{" "}
+                      <Text style={{ color: statusColor(item.status || "DRAFT"), fontWeight: "700" }}>
+                        {(item.status || "DRAFT").replace("_", " ").toUpperCase()}
+                      </Text>
+                    </Text>
+                  </View>
+                  {item.value ? (
+                    <Text style={styles.amount} numberOfLines={1}>
+                      {item.value}
+                    </Text>
+                  ) : null}
                 </View>
-                {item.value ? (
-                  <Text style={styles.amount} numberOfLines={1}>
-                    {item.value}
-                  </Text>
-                ) : null}
-              </View>
-              {item.signing_token ? (
-                <GlassButton
-                  variant="secondary"
-                  onPress={() => handleShareContractLink(item)}
-                  style={{ paddingVertical: 9 }}
-                >
-                  <Share2 size={13} color={GlassColors.accent} />
-                  <Text style={styles.shareBtnText}>Share Client E-Sign Link</Text>
-                </GlassButton>
-              ) : null}
-            </GlassCard>
+                <View style={styles.contractActionRow}>
+                  <Text style={styles.tapDocHint}>Tap to View, Edit or Download PDF</Text>
+                  {item.signing_token ? (
+                    <Pressable
+                      onPress={() => handleShareContractLink(item)}
+                      style={styles.miniSharePill}
+                    >
+                      <Share2 size={11} color={GlassColors.accent} />
+                      <Text style={styles.miniShareText}>E-Sign Link</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              </GlassCard>
+            </Pressable>
           )}
         />
       )}
 
+      {/* Create New Modal */}
       <Modal
         visible={modalOpen}
         transparent
@@ -520,20 +830,21 @@ export default function FinanceScreen() {
                 multiline
                 style={{ minHeight: 76, textAlignVertical: "top" }}
               />
-              <GlassButton onPress={handleSave} style={{ marginTop: 4 }}>
+              <GlassButton onPress={handleSaveNew} style={{ marginTop: 4 }}>
                 <Text style={styles.saveBtnText}>Save &amp; Sync</Text>
               </GlassButton>
             </ScrollView>
           </GlassSheet>
         </KeyboardAvoidingView>
       </Modal>
-      {/* Invoice Payment & Share Modal */}
+
+      {/* Invoice View, Download PDF, Edit, Payment & Delete Modal */}
       <Modal
         visible={Boolean(selectedInvoice)}
         transparent
         animationType="slide"
         onRequestClose={() => {
-          if (!recordingPayment) setSelectedInvoice(null);
+          if (!busyInvoice) setSelectedInvoice(null);
         }}
       >
         <KeyboardAvoidingView
@@ -543,10 +854,10 @@ export default function FinanceScreen() {
           <GlassSheet>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle} numberOfLines={1}>
-                {selectedInvoice?.invoice_number || "Invoice Actions"}
+                {selectedInvoice?.invoice_number || "Invoice"}
               </Text>
               <GlassPill
-                onPress={() => !recordingPayment && setSelectedInvoice(null)}
+                onPress={() => !busyInvoice && setSelectedInvoice(null)}
                 style={styles.closePill}
               >
                 <X size={16} color={GlassColors.text} />
@@ -554,61 +865,359 @@ export default function FinanceScreen() {
             </View>
 
             {selectedInvoice ? (
-              <View style={{ gap: 12 }}>
-                <GlassCard variant="clear" radius={16} style={{ padding: 14, gap: 4 }}>
-                  <Text style={styles.cardTitle}>{selectedInvoice.client_name}</Text>
-                  <Text style={styles.cardSub}>
-                    Total: {selectedInvoice.currency}{" "}
-                    {Number(selectedInvoice.amount || 0).toLocaleString()} · Status:{" "}
-                    {selectedInvoice.status}
-                  </Text>
-                </GlassCard>
+              <ScrollView
+                style={{ maxHeight: 520 }}
+                contentContainerStyle={{ gap: 10, paddingBottom: 8 }}
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+              >
+                {/* View & Download PDF Row */}
+                <GlassGroup spacing={8} style={styles.actionRow}>
+                  <View style={{ flex: 1 }}>
+                    <GlassButton
+                      variant="secondary"
+                      onPress={() => viewRemoteDocument("invoices", selectedInvoice.id)}
+                      style={{ paddingVertical: 11 }}
+                    >
+                      <Eye size={14} color={GlassColors.accent} />
+                      <Text style={styles.shareBtnText}>View Doc</Text>
+                    </GlassButton>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <GlassButton
+                      variant="secondary"
+                      disabled={downloadingPdf}
+                      onPress={() =>
+                        handleDownloadPdf(
+                          "invoices",
+                          selectedInvoice.id,
+                          `${selectedInvoice.invoice_number}.pdf`
+                        )
+                      }
+                      style={{ paddingVertical: 11 }}
+                    >
+                      {downloadingPdf ? (
+                        <ActivityIndicator size="small" color={GlassColors.accent} />
+                      ) : (
+                        <>
+                          <Download size={14} color={GlassColors.accent} />
+                          <Text style={styles.shareBtnText}>Download PDF</Text>
+                        </>
+                      )}
+                    </GlassButton>
+                  </View>
+                </GlassGroup>
 
+                {/* Edit Details */}
+                <Text style={styles.sectionLabel}>EDIT INVOICE DETAILS</Text>
+                <GlassInput
+                  value={invEditClient}
+                  onChangeText={setInvEditClient}
+                  placeholder="Client Name"
+                />
+                <GlassInput
+                  value={invEditAmount}
+                  onChangeText={setInvEditAmount}
+                  placeholder={`Amount (${selectedInvoice.currency})`}
+                  keyboardType="decimal-pad"
+                />
+                <GlassInput
+                  value={invEditNotes}
+                  onChangeText={setInvEditNotes}
+                  placeholder="Notes / Description"
+                  multiline
+                  style={{ minHeight: 60, textAlignVertical: "top" }}
+                />
                 <GlassButton
                   variant="secondary"
-                  onPress={() => handleShareInvoice(selectedInvoice)}
+                  onPress={handleUpdateInvoice}
+                  disabled={busyInvoice}
                 >
-                  <Share2 size={14} color={GlassColors.accent} />
-                  <Text style={styles.shareBtnText}>Share Invoice Summary</Text>
+                  <Save size={14} color={GlassColors.text} />
+                  <Text style={styles.secondaryBtnText}>Save Edits</Text>
                 </GlassButton>
 
+                {/* Payment Recording */}
                 {selectedInvoice.status.toUpperCase() !== "PAID" ? (
                   <>
+                    <Text style={styles.sectionLabel}>RECORD PAYMENT</Text>
                     <GlassInput
                       value={paymentAmount}
                       onChangeText={setPaymentAmount}
-                      placeholder={`Partial payment amount (${selectedInvoice.currency})`}
+                      placeholder={`Partial payment (${selectedInvoice.currency})`}
                       keyboardType="decimal-pad"
                     />
                     <GlassInput
                       value={paymentMethod}
                       onChangeText={setPaymentMethod}
-                      placeholder="Payment method (e.g. Mobile Money, Bank, Cash)"
+                      placeholder="Method (Mobile Money, Bank, Cash)"
                     />
+                    <GlassGroup spacing={8} style={styles.actionRow}>
+                      <View style={{ flex: 1 }}>
+                        <GlassButton
+                          variant="secondary"
+                          onPress={() => handleRecordPayment(false)}
+                          disabled={busyInvoice}
+                          style={{ paddingVertical: 11 }}
+                        >
+                          <Text style={styles.secondaryBtnText}>Partial Pay</Text>
+                        </GlassButton>
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <GlassButton
+                          variant="success"
+                          onPress={() => handleRecordPayment(true)}
+                          disabled={busyInvoice}
+                          style={{ paddingVertical: 11 }}
+                        >
+                          <CheckCircle2 size={14} color={GlassColors.success} />
+                          <Text style={styles.paidBtnText}>Mark Paid</Text>
+                        </GlassButton>
+                      </View>
+                    </GlassGroup>
+                  </>
+                ) : null}
+
+                <GlassButton
+                  variant="danger"
+                  onPress={handleDeleteInvoice}
+                  disabled={busyInvoice}
+                >
+                  <Trash2 size={14} color={GlassColors.danger} />
+                  <Text style={styles.dangerBtnText}>Delete Invoice</Text>
+                </GlassButton>
+              </ScrollView>
+            ) : null}
+          </GlassSheet>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Quote View, Download PDF, Edit, Convert & Delete Modal */}
+      <Modal
+        visible={Boolean(selectedQuote)}
+        transparent
+        animationType="slide"
+        onRequestClose={() => {
+          if (!busyQuote) setSelectedQuote(null);
+        }}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={styles.modalBackdrop}
+        >
+          <GlassSheet>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle} numberOfLines={1}>
+                {selectedQuote?.quote_number || "Quotation"}
+              </Text>
+              <GlassPill
+                onPress={() => !busyQuote && setSelectedQuote(null)}
+                style={styles.closePill}
+              >
+                <X size={16} color={GlassColors.text} />
+              </GlassPill>
+            </View>
+
+            {selectedQuote ? (
+              <ScrollView
+                style={{ maxHeight: 500 }}
+                contentContainerStyle={{ gap: 10, paddingBottom: 8 }}
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+              >
+                <GlassGroup spacing={8} style={styles.actionRow}>
+                  <View style={{ flex: 1 }}>
                     <GlassButton
                       variant="secondary"
-                      onPress={() => handleRecordPayment(false)}
-                      disabled={recordingPayment}
+                      onPress={() => viewRemoteDocument("quotes", selectedQuote.id)}
+                      style={{ paddingVertical: 11 }}
                     >
-                      <Text style={styles.secondaryBtnText}>Record Partial Payment</Text>
+                      <Eye size={14} color={GlassColors.accent} />
+                      <Text style={styles.shareBtnText}>View Doc</Text>
                     </GlassButton>
+                  </View>
+                  <View style={{ flex: 1 }}>
                     <GlassButton
-                      variant="success"
-                      onPress={() => handleRecordPayment(true)}
-                      disabled={recordingPayment}
+                      variant="secondary"
+                      disabled={downloadingPdf}
+                      onPress={() =>
+                        handleDownloadPdf(
+                          "quotes",
+                          selectedQuote.id,
+                          `${selectedQuote.quote_number}.pdf`
+                        )
+                      }
+                      style={{ paddingVertical: 11 }}
                     >
-                      {recordingPayment ? (
-                        <ActivityIndicator color={GlassColors.success} />
+                      {downloadingPdf ? (
+                        <ActivityIndicator size="small" color={GlassColors.accent} />
                       ) : (
                         <>
-                          <CheckCircle2 size={15} color={GlassColors.success} />
-                          <Text style={styles.paidBtnText}>Mark Paid in Full</Text>
+                          <Download size={14} color={GlassColors.accent} />
+                          <Text style={styles.shareBtnText}>Download PDF</Text>
                         </>
                       )}
                     </GlassButton>
-                  </>
+                  </View>
+                </GlassGroup>
+
+                <Text style={styles.sectionLabel}>EDIT QUOTATION</Text>
+                <GlassInput
+                  value={qtEditClient}
+                  onChangeText={setQtEditClient}
+                  placeholder="Client Name"
+                />
+                <GlassInput
+                  value={qtEditAmount}
+                  onChangeText={setQtEditAmount}
+                  placeholder={`Amount (${selectedQuote.currency})`}
+                  keyboardType="decimal-pad"
+                />
+                <GlassInput
+                  value={qtEditNotes}
+                  onChangeText={setQtEditNotes}
+                  placeholder="Notes / Description"
+                  multiline
+                  style={{ minHeight: 60, textAlignVertical: "top" }}
+                />
+
+                <GlassButton
+                  variant="secondary"
+                  onPress={handleUpdateQuote}
+                  disabled={busyQuote}
+                >
+                  <Save size={14} color={GlassColors.text} />
+                  <Text style={styles.secondaryBtnText}>Save Edits</Text>
+                </GlassButton>
+
+                {selectedQuote.status.toUpperCase() !== "CONVERTED" ? (
+                  <GlassButton onPress={handleConvertQuoteToInvoice} disabled={busyQuote}>
+                    <ArrowRightLeft size={14} color={GlassColors.accentDark} />
+                    <Text style={styles.saveBtnText}>Convert to Invoice</Text>
+                  </GlassButton>
                 ) : null}
-              </View>
+
+                <GlassButton
+                  variant="danger"
+                  onPress={handleDeleteQuote}
+                  disabled={busyQuote}
+                >
+                  <Trash2 size={14} color={GlassColors.danger} />
+                  <Text style={styles.dangerBtnText}>Delete Quote</Text>
+                </GlassButton>
+              </ScrollView>
+            ) : null}
+          </GlassSheet>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Contract View, Edit, Download PDF & Delete Modal */}
+      <Modal
+        visible={Boolean(selectedContract)}
+        transparent
+        animationType="slide"
+        onRequestClose={() => {
+          if (!busyContract) setSelectedContract(null);
+        }}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={styles.modalBackdrop}
+        >
+          <GlassSheet>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle} numberOfLines={1}>
+                {selectedContract?.title || "Contract"}
+              </Text>
+              <GlassPill
+                onPress={() => !busyContract && setSelectedContract(null)}
+                style={styles.closePill}
+              >
+                <X size={16} color={GlassColors.text} />
+              </GlassPill>
+            </View>
+
+            {selectedContract ? (
+              <ScrollView
+                style={{ maxHeight: 520 }}
+                contentContainerStyle={{ gap: 10, paddingBottom: 8 }}
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+              >
+                <GlassGroup spacing={8} style={styles.actionRow}>
+                  <View style={{ flex: 1 }}>
+                    <GlassButton
+                      variant="secondary"
+                      onPress={() =>
+                        downloadContractPdf({
+                          title: ctrEditTitle || selectedContract.title,
+                          client: selectedContract.client,
+                          type: selectedContract.type,
+                          value: ctrEditValue || selectedContract.value,
+                          status: selectedContract.status,
+                          content: ctrEditContent,
+                        })
+                      }
+                      style={{ paddingVertical: 11 }}
+                    >
+                      <Download size={14} color={GlassColors.accent} />
+                      <Text style={styles.shareBtnText}>Download PDF</Text>
+                    </GlassButton>
+                  </View>
+                  {selectedContract.signing_token ? (
+                    <View style={{ flex: 1 }}>
+                      <GlassButton
+                        variant="secondary"
+                        onPress={() => handleShareContractLink(selectedContract)}
+                        style={{ paddingVertical: 11 }}
+                      >
+                        <Share2 size={14} color={GlassColors.accent} />
+                        <Text style={styles.shareBtnText}>E-Sign Link</Text>
+                      </GlassButton>
+                    </View>
+                  ) : null}
+                </GlassGroup>
+
+                <Text style={styles.sectionLabel}>CONTRACT TITLE &amp; VALUE</Text>
+                <GlassInput
+                  value={ctrEditTitle}
+                  onChangeText={setCtrEditTitle}
+                  placeholder="Contract Title"
+                />
+                <GlassInput
+                  value={ctrEditValue}
+                  onChangeText={setCtrEditValue}
+                  placeholder="Contract Value (e.g. $4,500)"
+                />
+                <Text style={styles.sectionLabel}>FULL DOCUMENT TEXT</Text>
+                <GlassInput
+                  value={ctrEditContent}
+                  onChangeText={setCtrEditContent}
+                  placeholder="Contract terms and scope of work..."
+                  multiline
+                  style={{ minHeight: 170, textAlignVertical: "top" }}
+                />
+
+                <GlassButton onPress={handleSaveContract} disabled={busyContract}>
+                  {busyContract ? (
+                    <ActivityIndicator color={GlassColors.accentDark} />
+                  ) : (
+                    <>
+                      <Save size={14} color={GlassColors.accentDark} />
+                      <Text style={styles.saveBtnText}>Save Contract Edits</Text>
+                    </>
+                  )}
+                </GlassButton>
+
+                <GlassButton
+                  variant="danger"
+                  onPress={handleDeleteContract}
+                  disabled={busyContract}
+                >
+                  <Trash2 size={14} color={GlassColors.danger} />
+                  <Text style={styles.dangerBtnText}>Delete Contract</Text>
+                </GlassButton>
+              </ScrollView>
             ) : null}
           </GlassSheet>
         </KeyboardAvoidingView>
@@ -652,13 +1261,21 @@ const styles = StyleSheet.create({
   card: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 12,
+    gap: 10,
     padding: 15,
     marginBottom: 9,
   },
   cardTitle: { color: GlassColors.text, fontSize: 14.5, fontWeight: "700" },
   cardSub: { color: GlassColors.textSecondary, fontSize: 11.5, marginTop: 3 },
   amount: { color: GlassColors.accent, fontSize: 14.5, fontWeight: "800", flexShrink: 0 },
+  trashIconBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 999,
+    backgroundColor: "rgba(248, 113, 113, 0.12)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
   modalBackdrop: {
     flex: 1,
     backgroundColor: "rgba(3, 5, 12, 0.72)",
@@ -672,12 +1289,40 @@ const styles = StyleSheet.create({
   },
   modalTitle: { color: GlassColors.text, fontSize: 17, fontWeight: "800", flex: 1 },
   closePill: { width: 32, height: 32, paddingHorizontal: 0, paddingVertical: 0 },
-  saveBtnText: { color: GlassColors.accentDark, fontSize: 15, fontWeight: "800" },
-  contractCard: { padding: 15, marginBottom: 10, gap: 10 },
+  sectionLabel: {
+    color: GlassColors.textMuted,
+    fontSize: 10.5,
+    fontWeight: "800",
+    letterSpacing: 0.9,
+    marginTop: 4,
+  },
+  actionRow: { flexDirection: "row", gap: 8 },
+  saveBtnText: { color: GlassColors.accentDark, fontSize: 14.5, fontWeight: "800" },
+  contractCard: { padding: 15, marginBottom: 10, gap: 8 },
   contractTop: { flexDirection: "row", alignItems: "center", gap: 10 },
-  shareBtnText: { color: GlassColors.accent, fontSize: 13, fontWeight: "800" },
+  contractActionRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  tapDocHint: { color: GlassColors.textMuted, fontSize: 11.5, fontWeight: "600" },
+  miniSharePill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: "rgba(250, 204, 21, 0.14)",
+    borderWidth: 1,
+    borderColor: "rgba(250, 204, 21, 0.3)",
+  },
+  miniShareText: { color: GlassColors.accent, fontSize: 11, fontWeight: "700" },
+  shareBtnText: { color: GlassColors.accent, fontSize: 12.5, fontWeight: "800" },
   secondaryBtnText: { color: GlassColors.text, fontSize: 13.5, fontWeight: "700" },
-  paidBtnText: { color: GlassColors.success, fontSize: 14, fontWeight: "800" },
+  paidBtnText: { color: GlassColors.success, fontSize: 13.5, fontWeight: "800" },
+  dangerBtnText: { color: GlassColors.danger, fontSize: 13.5, fontWeight: "700" },
   offlineBox: {
     marginHorizontal: 16,
     padding: 22,

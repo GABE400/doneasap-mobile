@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   Image,
   Pressable,
   RefreshControl,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   View,
@@ -32,6 +34,7 @@ import {
   listLocalReceipts,
   type LocalReceipt,
 } from "@/lib/db";
+import { downloadRemotePdf, viewRemoteDocument } from "@/lib/documents";
 import {
   GlassCard,
   GlassColors,
@@ -77,6 +80,37 @@ export default function DashboardScreen() {
   }, [syncVersion]);
 
   const currency = user?.baseCurrency || "USD";
+
+  const handleReceiptPress = (r: LocalReceipt) => {
+    Alert.alert(
+      `${r.receipt_number} · ${r.client_name}`,
+      `${r.currency} ${Number(r.amount || 0).toLocaleString()} (${r.rail || "POS"})`,
+      [
+        {
+          text: "View Receipt",
+          onPress: () => {
+            void viewRemoteDocument("receipts", r.id);
+          },
+        },
+        {
+          text: "Download PDF",
+          onPress: () => {
+            void downloadRemotePdf("receipts", r.id, `${r.receipt_number}.pdf`);
+          },
+        },
+        {
+          text: "Share Text",
+          onPress: () => {
+            void Share.share({
+              title: `Receipt ${r.receipt_number}`,
+              message: `Receipt ${r.receipt_number}\nClient: ${r.client_name}\nAmount: ${r.currency} ${Number(r.amount || 0).toLocaleString()}\nMethod: ${r.rail || "POS"}\nIssued via DoneAsap`,
+            });
+          },
+        },
+        { text: "Cancel", style: "cancel" },
+      ]
+    );
+  };
 
   return (
     <LiquidScreen edges={["top"]}>
@@ -362,19 +396,25 @@ export default function DashboardScreen() {
           </GlassCard>
         ) : (
           recentReceipts.map((r) => (
-            <GlassCard key={r.id} radius={20} style={styles.rowCard}>
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={styles.rowTitle} numberOfLines={1}>
-                  {r.client_name}
+            <Pressable
+              key={r.id}
+              onPress={() => handleReceiptPress(r)}
+              style={({ pressed }) => [pressed && { opacity: 0.85 }]}
+            >
+              <GlassCard radius={20} interactive style={styles.rowCard}>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={styles.rowTitle} numberOfLines={1}>
+                    {r.client_name}
+                  </Text>
+                  <Text style={styles.rowSub} numberOfLines={1}>
+                    {r.receipt_number} · {r.rail || "POS"} · Tap for PDF
+                  </Text>
+                </View>
+                <Text style={styles.rowAmount}>
+                  {r.currency} {Number(r.amount || 0).toLocaleString()}
                 </Text>
-                <Text style={styles.rowSub} numberOfLines={1}>
-                  {r.receipt_number} · {r.rail || "POS"}
-                </Text>
-              </View>
-              <Text style={styles.rowAmount}>
-                {r.currency} {Number(r.amount || 0).toLocaleString()}
-              </Text>
-            </GlassCard>
+              </GlassCard>
+            </Pressable>
           ))
         )}
       </ScrollView>

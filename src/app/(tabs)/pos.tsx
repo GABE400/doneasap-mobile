@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import {
+  ActivityIndicator,
   Alert,
   FlatList,
   KeyboardAvoidingView,
@@ -12,9 +13,10 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Plus, Minus, ShoppingCart, CheckCircle2, X } from "lucide-react-native";
+import { Plus, Minus, ShoppingCart, CheckCircle2, X, Pencil, Trash2 } from "lucide-react-native";
+import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
-import { listLocalProducts, type LocalProduct } from "@/lib/db";
+import { deleteLocalRecord, listLocalProducts, type LocalProduct } from "@/lib/db";
 import { enqueueOfflinePosSale, enqueueOfflineProductCreate } from "@/lib/sync";
 import {
   GlassButton,
@@ -40,6 +42,8 @@ export default function PosScreen() {
   const [saving, setSaving] = useState(false);
 
   const [addModalOpen, setAddModalOpen] = useState(false);
+  const [editingProduct, setEditingProduct] = useState<LocalProduct | null>(null);
+  const [savingProduct, setSavingProduct] = useState(false);
   const [prodName, setProdName] = useState("");
   const [prodSku, setProdSku] = useState("");
   const [prodPrice, setProdPrice] = useState("");
@@ -140,6 +144,102 @@ export default function PosScreen() {
     }
   };
 
+  const openNewProduct = () => {
+    setEditingProduct(null);
+    setProdName("");
+    setProdSku("");
+    setProdPrice("");
+    setProdStock("10");
+    setAddModalOpen(true);
+  };
+
+  const openEditProduct = (prod: LocalProduct) => {
+    setEditingProduct(prod);
+    setProdName(prod.name || "");
+    setProdSku(prod.sku || "");
+    setProdPrice(String(prod.unit_price ?? ""));
+    setProdStock(String(prod.stock_quantity ?? 0));
+    setAddModalOpen(true);
+  };
+
+  const handleSaveProduct = async () => {
+    if (!editingProduct) {
+      await handleAddProduct();
+      return;
+    }
+    const numPrice = Number(prodPrice.replace(/[^0-9.]/g, ""));
+    const numStock = Number(prodStock.replace(/[^0-9]/g, "")) || 0;
+    if (!prodName.trim() || !Number.isFinite(numPrice) || numPrice <= 0) {
+      Alert.alert("Required", "Enter product name and unit price > 0.");
+      return;
+    }
+    if (!isOnline) {
+      Alert.alert("Offline", "Reconnect to edit synced products.");
+      return;
+    }
+    if (editingProduct.id.startsWith("local_")) {
+      Alert.alert("Sync Required", "Tap Sync first so this offline product gets a cloud ID.");
+      return;
+    }
+    setSavingProduct(true);
+    try {
+      const res = await apiFetch(`/api/products/${editingProduct.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          name: prodName.trim(),
+          sku: prodSku.trim() || undefined,
+          unitPrice: numPrice,
+          stockQuantity: numStock,
+        }),
+      });
+      if (!res.ok) {
+        Alert.alert("Update Failed", res.error || "Could not update product.");
+        return;
+      }
+      setAddModalOpen(false);
+      setEditingProduct(null);
+      await triggerSync().catch(() => {});
+    } finally {
+      setSavingProduct(false);
+    }
+  };
+
+  const handleDeleteProduct = () => {
+    if (!editingProduct) return;
+    Alert.alert(
+      `Delete ${editingProduct.name}?`,
+      "This permanently removes the product from your catalog.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: async () => {
+            if (!editingProduct.id.startsWith("local_")) {
+              if (!isOnline) {
+                Alert.alert("Offline", "Reconnect to delete synced products.");
+                return;
+              }
+              setSavingProduct(true);
+              const res = await apiFetch(`/api/products/${editingProduct.id}`, {
+                method: "DELETE",
+              });
+              setSavingProduct(false);
+              if (!res.ok) {
+                Alert.alert("Delete Failed", res.error || "Could not delete product.");
+                return;
+              }
+            }
+            await deleteLocalRecord("products", editingProduct.id);
+            setAddModalOpen(false);
+            setEditingProduct(null);
+            await refreshLocalCounters();
+          },
+        },
+      ]
+    );
+  };
+
   const cartBottomMargin = SUPPORTS_NATIVE_LIQUID_GLASS
     ? 12
     : Math.max(insets.bottom, 10) + 74;
@@ -162,7 +262,7 @@ export default function PosScreen() {
             </View>
             <GlassPill
               variant="accent"
-              onPress={() => setAddModalOpen(true)}
+              onPress={openNewProduct}
               style={styles.addPill}
             >
               <Plus size={15} color={GlassColors.accent} />
@@ -200,17 +300,23 @@ export default function PosScreen() {
             const isLow = item.track_inventory === 1 && item.stock_quantity <= item.low_stock_threshold;
             return (
               <GlassCard radius={20} style={styles.prodCard}>
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={styles.prodName} numberOfLines={2}>
-                    {item.name}
-                  </Text>
+                <Pressable
+                  onPress={() => openEditProduct(item)}
+                  style={{ flex: 1, minWidth: 0 }}
+                >
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                    <Text style={styles.prodName} numberOfLines={2}>
+                      {item.name}
+                    </Text>
+                    <Pencil size={11} color={GlassColors.textMuted} />
+                  </View>
                   <Text style={styles.prodMeta} numberOfLines={1}>
                     {item.currency} {Number(item.unit_price).toLocaleString()} ·{" "}
                     <Text style={{ color: isLow ? "#F87171" : GlassColors.success }}>
                       {item.track_inventory ? `${item.stock_quantity} in stock` : "Service"}
                     </Text>
                   </Text>
-                </View>
+                </Pressable>
                 <View style={styles.qtyControls}>
                   {qty > 0 ? (
                     <>
@@ -287,8 +393,16 @@ export default function PosScreen() {
         >
           <GlassSheet>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Add Product (Offline-Ready)</Text>
-              <GlassPill onPress={() => setAddModalOpen(false)} style={styles.closePill}>
+              <Text style={styles.modalTitle}>
+                {editingProduct ? "Edit Product & Stock" : "Add Product (Offline-Ready)"}
+              </Text>
+              <GlassPill
+                onPress={() => {
+                  setAddModalOpen(false);
+                  setEditingProduct(null);
+                }}
+                style={styles.closePill}
+              >
                 <X size={16} color={GlassColors.text} />
               </GlassPill>
             </View>
@@ -316,12 +430,32 @@ export default function PosScreen() {
               <GlassInput
                 value={prodStock}
                 onChangeText={setProdStock}
-                placeholder="Opening Stock Quantity"
+                placeholder="Stock Quantity"
                 keyboardType="number-pad"
               />
-              <GlassButton onPress={handleAddProduct} style={{ marginTop: 4 }}>
-                <Text style={styles.checkoutText}>Save Product</Text>
+              <GlassButton
+                onPress={handleSaveProduct}
+                disabled={savingProduct}
+                style={{ marginTop: 4 }}
+              >
+                {savingProduct ? (
+                  <ActivityIndicator color={GlassColors.accentDark} />
+                ) : (
+                  <Text style={styles.checkoutText}>
+                    {editingProduct ? "Save Changes" : "Save Product"}
+                  </Text>
+                )}
               </GlassButton>
+              {editingProduct ? (
+                <GlassButton
+                  variant="danger"
+                  onPress={handleDeleteProduct}
+                  disabled={savingProduct}
+                >
+                  <Trash2 size={15} color={GlassColors.danger} />
+                  <Text style={styles.deleteBtnText}>Delete Product</Text>
+                </GlassButton>
+              ) : null}
             </ScrollView>
           </GlassSheet>
         </KeyboardAvoidingView>
@@ -354,7 +488,8 @@ const styles = StyleSheet.create({
     padding: 15,
     marginBottom: 9,
   },
-  prodName: { color: GlassColors.text, fontSize: 14.5, fontWeight: "700" },
+  prodName: { color: GlassColors.text, fontSize: 14.5, fontWeight: "700", flexShrink: 1 },
+  deleteBtnText: { color: GlassColors.danger, fontSize: 14, fontWeight: "700" },
   prodMeta: { color: GlassColors.textSecondary, fontSize: 12, marginTop: 3 },
   qtyControls: { flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0 },
   qtyBtn: {

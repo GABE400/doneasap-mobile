@@ -22,6 +22,7 @@ import {
   CheckCircle2,
   Circle,
   Clock,
+  Trash2,
 } from "lucide-react-native";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
@@ -198,6 +199,53 @@ export default function ProjectsScreen() {
       return;
     }
     loadProjects().catch(() => {});
+  };
+
+  const handleDeleteTask = (task: ProjectTask) => {
+    if (!selectedProject) return;
+    Alert.alert(`Delete task "${task.title}"?`, "This permanently removes the task.", [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Delete",
+        style: "destructive",
+        onPress: async () => {
+          const res = await apiFetch(`/api/projects/${selectedProject.id}/tasks/${task.id}`, {
+            method: "DELETE",
+          });
+          if (!res.ok) {
+            Alert.alert("Delete Failed", res.error || "Could not delete task.");
+            return;
+          }
+          await Promise.all([loadTasks(selectedProject.id), loadProjects()]);
+        },
+      },
+    ]);
+  };
+
+  const handleDeleteProject = () => {
+    if (!selectedProject) return;
+    Alert.alert(
+      `Delete project "${selectedProject.name}"?`,
+      "This permanently removes the project and all of its tasks.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: async () => {
+            const res = await apiFetch(`/api/projects/${selectedProject.id}`, {
+              method: "DELETE",
+            });
+            if (!res.ok) {
+              Alert.alert("Delete Failed", res.error || "Could not delete project.");
+              return;
+            }
+            setSelectedProject(null);
+            await loadProjects();
+          },
+        },
+      ]
+    );
   };
 
   const statusColor = (status: string) => {
@@ -427,6 +475,15 @@ export default function ProjectsScreen() {
                             {task.assignee?.name ? ` · ${task.assignee.name}` : ""}
                           </Text>
                         </View>
+                        {canManage ? (
+                          <Pressable
+                            onPress={() => handleDeleteTask(task)}
+                            hitSlop={10}
+                            style={{ padding: 4 }}
+                          >
+                            <Trash2 size={14} color={GlassColors.danger} />
+                          </Pressable>
+                        ) : null}
                       </GlassCard>
                     </Pressable>
                   );
@@ -481,6 +538,14 @@ export default function ProjectsScreen() {
                     )}
                   </Pressable>
                 </View>
+                <GlassButton
+                  variant="danger"
+                  onPress={handleDeleteProject}
+                  style={{ paddingVertical: 10 }}
+                >
+                  <Trash2 size={14} color={GlassColors.danger} />
+                  <Text style={styles.deleteBtnText}>Delete Project</Text>
+                </GlassButton>
               </View>
             ) : null}
           </GlassSheet>
@@ -575,4 +640,5 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  deleteBtnText: { color: GlassColors.danger, fontSize: 13.5, fontWeight: "700" },
 });

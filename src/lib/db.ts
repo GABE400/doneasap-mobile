@@ -277,3 +277,11 @@ export async function countPendingMutations(): Promise<number> {
   );
   return row?.cnt ?? 0;
 }
+
+export async function deleteLocalRecord(
+  table: "clients" | "products" | "invoices" | "quotes" | "expenses" | "receipts",
+  id: string
+): Promise<void> {
+  const db = await getLocalDb();
+  await db.runAsync(`DELETE FROM ${table} WHERE id = ?`, [id]);
+}
