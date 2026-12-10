@@ -8,15 +8,22 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Plus, Minus, ShoppingCart, CheckCircle2, X, Pencil, Trash2 } from "lucide-react-native";
+import { Plus, Minus, ShoppingCart, CheckCircle2, X, Pencil, Trash2, Tag } from "lucide-react-native";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
-import { deleteLocalRecord, listLocalProducts, type LocalProduct } from "@/lib/db";
+import {
+  deleteLocalRecord,
+  listLocalClients,
+  listLocalProducts,
+  type LocalClient,
+  type LocalProduct,
+} from "@/lib/db";
 import { enqueueOfflinePosSale, enqueueOfflineProductCreate } from "@/lib/sync";
 import {
   GlassButton,
@@ -35,8 +42,15 @@ export default function PosScreen() {
   const listBottomPad = useLiquidTabBottomPadding();
   const { user, isOnline, syncVersion, triggerSync, refreshLocalCounters } = useAuth();
   const [products, setProducts] = useState<LocalProduct[]>([]);
+  const [clients, setClients] = useState<LocalClient[]>([]);
   const [search, setSearch] = useState("");
   const [cart, setCart] = useState<Record<string, number>>({});
+  const [customItems, setCustomItems] = useState<
+    Array<{ id: string; description: string; unitPrice: number; quantity: number }>
+  >([]);
+  const [customModalOpen, setCustomModalOpen] = useState(false);
+  const [customDesc, setCustomDesc] = useState("");
+  const [customPrice, setCustomPrice] = useState("");
   const [customerName, setCustomerName] = useState("Walk-in Customer");
   const [rail, setRail] = useState<"Cash" | "Mobile Money" | "Card">("Cash");
   const [saving, setSaving] = useState(false);
@@ -50,7 +64,12 @@ export default function PosScreen() {
   const [prodStock, setProdStock] = useState("10");
 
   useEffect(() => {
-    listLocalProducts().then(setProducts).catch(() => {});
+    Promise.all([listLocalProducts(), listLocalClients()])
+      .then(([prods, clis]) => {
+        setProducts(prods);
+        setClients(clis);
+      })
+      .catch(() => {});
   }, [syncVersion]);
 
   const filtered = products.filter(
@@ -71,19 +90,47 @@ export default function PosScreen() {
     });
   };
 
-  const cartItems = Object.entries(cart)
-    .map(([id, qty]) => {
-      const prod = products.find((p) => p.id === id);
-      if (!prod) return null;
-      return {
-        productId: prod.id,
-        description: prod.name,
-        quantity: qty,
-        unitPrice: Number(prod.unit_price || 0),
-        currency: prod.currency || user?.baseCurrency || "USD",
-      };
-    })
-    .filter((x): x is NonNullable<typeof x> => Boolean(x));
+  const cartItems = [
+    ...Object.entries(cart)
+      .map(([id, qty]) => {
+        const prod = products.find((p) => p.id === id);
+        if (!prod) return null;
+        return {
+          productId: prod.id,
+          description: prod.name,
+          quantity: qty,
+          unitPrice: Number(prod.unit_price || 0),
+          currency: prod.currency || user?.baseCurrency || "USD",
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => Boolean(x)),
+    ...customItems.map((c) => ({
+      description: c.description,
+      quantity: c.quantity,
+      unitPrice: c.unitPrice,
+      currency: user?.baseCurrency || "USD",
+    })),
+  ];
+
+  const handleAddCustomItem = () => {
+    const numPrice = Number(customPrice.replace(/[^0-9.]/g, ""));
+    if (!customDesc.trim() || !Number.isFinite(numPrice) || numPrice <= 0) {
+      Alert.alert("Required", "Enter an item description and valid price > 0.");
+      return;
+    }
+    setCustomItems((prev) => [
+      ...prev,
+      {
+        id: `custom_${Date.now()}`,
+        description: customDesc.trim(),
+        unitPrice: numPrice,
+        quantity: 1,
+      },
+    ]);
+    setCustomDesc("");
+    setCustomPrice("");
+    setCustomModalOpen(false);
+  };
 
   const cartTotal = cartItems.reduce((sum, i) => sum + i.quantity * i.unitPrice, 0);
   const currency = cartItems[0]?.currency || user?.baseCurrency || "USD";
@@ -99,15 +146,34 @@ export default function PosScreen() {
         items: cartItems,
       });
       setCart({});
+      setCustomItems([]);
       await refreshLocalCounters();
       if (isOnline) {
         triggerSync().catch(() => {});
       }
+      const receiptSummary = `Receipt ${sale.receiptNumber}\nCustomer: ${
+        customerName.trim() || "Walk-in Customer"
+      }\nTotal: ${currency} ${sale.totalAmount.toLocaleString()}\nMethod: ${rail}\nItems:\n${cartItems
+        .map((i) => `• ${i.quantity}x ${i.description} (${currency} ${(i.quantity * i.unitPrice).toLocaleString()})`)
+        .join("\n")}\nIssued via DoneAsap`;
+
       Alert.alert(
         "Sale Recorded",
-        `${sale.receiptNumber} (${currency} ${sale.totalAmount.toLocaleString()}) saved locally${
-          isOnline ? " and syncing to DoneAsap." : " — will auto-sync when online."
-        }`
+        `${sale.receiptNumber} (${currency} ${sale.totalAmount.toLocaleString()}) saved${
+          isOnline ? " and syncing to DoneAsap." : " locally — will auto-sync when online."
+        }`,
+        [
+          {
+            text: "Share Receipt",
+            onPress: () => {
+              void Share.share({
+                title: `Receipt ${sale.receiptNumber}`,
+                message: receiptSummary,
+              });
+            },
+          },
+          { text: "Done", style: "cancel" },
+        ]
       );
     } catch (e: any) {
       if (__DEV__) {
@@ -260,14 +326,23 @@ export default function PosScreen() {
                 Works 100% offline · Stock updates automatically on sync
               </Text>
             </View>
-            <GlassPill
-              variant="accent"
-              onPress={openNewProduct}
-              style={styles.addPill}
-            >
-              <Plus size={15} color={GlassColors.accent} />
-              <Text style={styles.addBtnText}>Product</Text>
-            </GlassPill>
+            <View style={{ flexDirection: "row", gap: 6, flexShrink: 0 }}>
+              <GlassPill
+                onPress={() => setCustomModalOpen(true)}
+                style={styles.addPill}
+              >
+                <Tag size={13} color={GlassColors.text} />
+                <Text style={[styles.addBtnText, { color: GlassColors.text }]}>Custom</Text>
+              </GlassPill>
+              <GlassPill
+                variant="accent"
+                onPress={openNewProduct}
+                style={styles.addPill}
+              >
+                <Plus size={15} color={GlassColors.accent} />
+                <Text style={styles.addBtnText}>Product</Text>
+              </GlassPill>
+            </View>
           </View>
           <GlassInput
             value={search}
@@ -359,6 +434,57 @@ export default function PosScreen() {
                 </Pressable>
               ))}
             </View>
+            {clients.length > 0 ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.clientChipsRow}
+              >
+                <Pressable
+                  onPress={() => setCustomerName("Walk-in Customer")}
+                  style={[
+                    styles.clientChip,
+                    customerName === "Walk-in Customer" && styles.clientChipActive,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.clientChipText,
+                      customerName === "Walk-in Customer" && styles.clientChipTextActive,
+                    ]}
+                  >
+                    Walk-in
+                  </Text>
+                </Pressable>
+                {clients.slice(0, 12).map((c) => {
+                  const active = customerName === c.name;
+                  return (
+                    <Pressable
+                      key={c.id}
+                      onPress={() => setCustomerName(c.name)}
+                      style={[styles.clientChip, active && styles.clientChipActive]}
+                    >
+                      <Text
+                        style={[styles.clientChipText, active && styles.clientChipTextActive]}
+                        numberOfLines={1}
+                      >
+                        {c.name}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            ) : null}
+            {customItems.length > 0 ? (
+              <View style={styles.customSummaryRow}>
+                <Text style={styles.customSummaryText} numberOfLines={1}>
+                  +{customItems.length} custom item{customItems.length === 1 ? "" : "s"} in cart
+                </Text>
+                <Pressable onPress={() => setCustomItems([])}>
+                  <Text style={styles.clearCustomText}>Clear</Text>
+                </Pressable>
+              </View>
+            ) : null}
             <GlassInput
               value={customerName}
               onChangeText={setCustomerName}
@@ -460,6 +586,41 @@ export default function PosScreen() {
           </GlassSheet>
         </KeyboardAvoidingView>
       </Modal>
+      {/* Add Custom One-Off POS Line Item Modal */}
+      <Modal
+        visible={customModalOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setCustomModalOpen(false)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={styles.modalBackdrop}
+        >
+          <GlassSheet>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Add Custom Sale Item</Text>
+              <GlassPill onPress={() => setCustomModalOpen(false)} style={styles.closePill}>
+                <X size={16} color={GlassColors.text} />
+              </GlassPill>
+            </View>
+            <GlassInput
+              value={customDesc}
+              onChangeText={setCustomDesc}
+              placeholder="Item or service description *"
+            />
+            <GlassInput
+              value={customPrice}
+              onChangeText={setCustomPrice}
+              placeholder={`Price (${user?.baseCurrency || "USD"}) *`}
+              keyboardType="decimal-pad"
+            />
+            <GlassButton onPress={handleAddCustomItem}>
+              <Text style={styles.checkoutText}>Add to Cart</Text>
+            </GlassButton>
+          </GlassSheet>
+        </KeyboardAvoidingView>
+      </Modal>
     </LiquidScreen>
   );
 }
@@ -490,6 +651,26 @@ const styles = StyleSheet.create({
   },
   prodName: { color: GlassColors.text, fontSize: 14.5, fontWeight: "700", flexShrink: 1 },
   deleteBtnText: { color: GlassColors.danger, fontSize: 14, fontWeight: "700" },
+  clientChipsRow: { gap: 6, paddingVertical: 2 },
+  clientChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: "rgba(255, 255, 255, 0.06)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.12)",
+  },
+  clientChipActive: { backgroundColor: GlassColors.accent, borderColor: GlassColors.accent },
+  clientChipText: { color: GlassColors.textSecondary, fontSize: 11, fontWeight: "700" },
+  clientChipTextActive: { color: GlassColors.accentDark, fontWeight: "800" },
+  customSummaryRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingHorizontal: 2,
+  },
+  customSummaryText: { color: GlassColors.accent, fontSize: 11.5, fontWeight: "700" },
+  clearCustomText: { color: GlassColors.danger, fontSize: 11.5, fontWeight: "700" },
   prodMeta: { color: GlassColors.textSecondary, fontSize: 12, marginTop: 3 },
   qtyControls: { flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0 },
   qtyBtn: {

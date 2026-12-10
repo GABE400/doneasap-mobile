@@ -82,6 +82,13 @@ function AuthGate() {
             animation: "slide_from_bottom",
           }}
         />
+        <Stack.Screen
+          name="receipts"
+          options={{
+            presentation: "modal",
+            animation: "slide_from_bottom",
+          }}
+        />
         <Stack.Screen name="login" />
         <Stack.Screen name="signup" />
         <Stack.Screen name="forgot-password" />

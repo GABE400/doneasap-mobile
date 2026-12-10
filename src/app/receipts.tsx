@@ -1,0 +1,381 @@
+import React, { useEffect, useState } from "react";
+import {
+  ActivityIndicator,
+  Alert,
+  FlatList,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  Share,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import { useRouter } from "expo-router";
+import {
+  Download,
+  Eye,
+  Save,
+  Share2,
+  Trash2,
+  X,
+} from "lucide-react-native";
+import { apiFetch } from "@/lib/api";
+import { useAuth } from "@/lib/auth-context";
+import { deleteLocalRecord, listLocalReceipts, type LocalReceipt } from "@/lib/db";
+import { downloadRemotePdf, viewRemoteDocument } from "@/lib/documents";
+import {
+  GlassButton,
+  GlassCard,
+  GlassColors,
+  GlassGroup,
+  GlassInput,
+  GlassPill,
+  GlassSheet,
+  LiquidScreen,
+} from "@/components/liquid-glass";
+
+export default function ReceiptsScreen() {
+  const router = useRouter();
+  const { isOnline, syncVersion, triggerSync, refreshLocalCounters } = useAuth();
+  const [receipts, setReceipts] = useState<LocalReceipt[]>([]);
+  const [search, setSearch] = useState("");
+  const [selected, setSelected] = useState<LocalReceipt | null>(null);
+  const [editClient, setEditClient] = useState("");
+  const [editRail, setEditRail] = useState("");
+  const [editAmount, setEditAmount] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+
+  useEffect(() => {
+    listLocalReceipts(200).then(setReceipts).catch(() => {});
+  }, [syncVersion]);
+
+  const filtered = receipts.filter(
+    (r) =>
+      r.client_name.toLowerCase().includes(search.toLowerCase()) ||
+      r.receipt_number.toLowerCase().includes(search.toLowerCase()) ||
+      (r.rail || "").toLowerCase().includes(search.toLowerCase())
+  );
+
+  const openReceipt = (r: LocalReceipt) => {
+    setSelected(r);
+    setEditClient(r.client_name || "");
+    setEditRail(r.rail || "POS");
+    setEditAmount(String(r.amount ?? ""));
+  };
+
+  const handleDownload = async (r: LocalReceipt) => {
+    setDownloading(true);
+    try {
+      await downloadRemotePdf("receipts", r.id, `${r.receipt_number}.pdf`);
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const handleShareText = async (r: LocalReceipt) => {
+    await Share.share({
+      title: `Receipt ${r.receipt_number}`,
+      message: `Receipt ${r.receipt_number}\nClient: ${r.client_name}\nAmount: ${r.currency} ${Number(
+        r.amount || 0
+      ).toLocaleString()}\nMethod: ${r.rail || "POS"}\nIssued via DoneAsap`,
+    }).catch(() => {});
+  };
+
+  const handleSaveEdit = async () => {
+    if (!selected) return;
+    if (!isOnline || selected.id.startsWith("local_")) {
+      Alert.alert("Sync Required", "Connect online and sync first to edit this receipt.");
+      return;
+    }
+    const numAmt = Number(editAmount.replace(/[^0-9.]/g, ""));
+    if (!editClient.trim() || !Number.isFinite(numAmt) || numAmt <= 0) {
+      Alert.alert("Invalid Input", "Enter a client name and valid amount > 0.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await apiFetch(`/api/receipts/${selected.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          clientName: editClient.trim(),
+          rail: editRail.trim() || "POS",
+          amount: numAmt,
+        }),
+      });
+      if (!res.ok) {
+        Alert.alert("Update Failed", res.error || "Could not update receipt.");
+        return;
+      }
+      setSelected(null);
+      await triggerSync().catch(() => {});
+      Alert.alert("Receipt Updated", "Changes saved and synced.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDelete = () => {
+    if (!selected) return;
+    Alert.alert(
+      `Delete ${selected.receipt_number}?`,
+      "This permanently removes this receipt from your records.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: async () => {
+            if (!selected.id.startsWith("local_")) {
+              if (!isOnline) {
+                Alert.alert("Offline", "Reconnect to delete synced receipts.");
+                return;
+              }
+              setBusy(true);
+              const res = await apiFetch(`/api/receipts/${selected.id}`, {
+                method: "DELETE",
+              });
+              setBusy(false);
+              if (!res.ok) {
+                Alert.alert("Delete Failed", res.error || "Could not delete receipt.");
+                return;
+              }
+            }
+            await deleteLocalRecord("receipts", selected.id);
+            setSelected(null);
+            await refreshLocalCounters();
+          },
+        },
+      ]
+    );
+  };
+
+  return (
+    <LiquidScreen edges={["top", "bottom"]}>
+      <View style={styles.header}>
+        <View style={styles.topRow}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={styles.title} numberOfLines={1}>
+              Sales &amp; Receipts
+            </Text>
+            <Text style={styles.subtitle} numberOfLines={1}>
+              {receipts.length} receipt{receipts.length === 1 ? "" : "s"} · Offline-ready history
+            </Text>
+          </View>
+          <GlassPill onPress={() => router.back()} style={styles.closePill}>
+            <X size={16} color={GlassColors.text} />
+          </GlassPill>
+        </View>
+        <GlassInput
+          value={search}
+          onChangeText={setSearch}
+          placeholder="Search receipt #, client, or payment rail..."
+          style={styles.search}
+        />
+      </View>
+
+      <FlatList
+        data={filtered}
+        keyExtractor={(item) => item.id}
+        contentContainerStyle={styles.list}
+        showsVerticalScrollIndicator={false}
+        ListEmptyComponent={
+          <GlassCard variant="clear" radius={20} style={styles.emptyBox}>
+            <Text style={styles.emptyText}>No matching receipts found.</Text>
+          </GlassCard>
+        }
+        renderItem={({ item }) => (
+          <Pressable
+            onPress={() => openReceipt(item)}
+            style={({ pressed }) => [pressed && { opacity: 0.85 }]}
+          >
+            <GlassCard radius={20} interactive style={styles.card}>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={styles.cardTitle} numberOfLines={1}>
+                  {item.client_name}
+                </Text>
+                <Text style={styles.cardSub} numberOfLines={1}>
+                  {item.receipt_number} · {item.rail || "POS"} ·{" "}
+                  {item.created_at ? new Date(item.created_at).toLocaleDateString() : "Recent"}
+                </Text>
+              </View>
+              <Text style={styles.amount}>
+                {item.currency} {Number(item.amount || 0).toLocaleString()}
+              </Text>
+            </GlassCard>
+          </Pressable>
+        )}
+      />
+
+      {/* Receipt View / PDF / Edit / Delete Modal */}
+      <Modal
+        visible={Boolean(selected)}
+        transparent
+        animationType="slide"
+        onRequestClose={() => {
+          if (!busy) setSelected(null);
+        }}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={styles.modalBackdrop}
+        >
+          <GlassSheet>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle} numberOfLines={1}>
+                {selected?.receipt_number || "Receipt"}
+              </Text>
+              <GlassPill
+                onPress={() => !busy && setSelected(null)}
+                style={styles.closePill}
+              >
+                <X size={16} color={GlassColors.text} />
+              </GlassPill>
+            </View>
+
+            {selected ? (
+              <ScrollView
+                style={{ maxHeight: 500 }}
+                contentContainerStyle={{ gap: 10, paddingBottom: 8 }}
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+              >
+                <GlassGroup spacing={8} style={styles.actionRow}>
+                  <View style={{ flex: 1 }}>
+                    <GlassButton
+                      variant="secondary"
+                      onPress={() => viewRemoteDocument("receipts", selected.id)}
+                      style={{ paddingVertical: 11 }}
+                    >
+                      <Eye size={14} color={GlassColors.accent} />
+                      <Text style={styles.shareBtnText}>View Doc</Text>
+                    </GlassButton>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <GlassButton
+                      variant="secondary"
+                      disabled={downloading}
+                      onPress={() => handleDownload(selected)}
+                      style={{ paddingVertical: 11 }}
+                    >
+                      {downloading ? (
+                        <ActivityIndicator size="small" color={GlassColors.accent} />
+                      ) : (
+                        <>
+                          <Download size={14} color={GlassColors.accent} />
+                          <Text style={styles.shareBtnText}>Download PDF</Text>
+                        </>
+                      )}
+                    </GlassButton>
+                  </View>
+                </GlassGroup>
+
+                <GlassButton
+                  variant="secondary"
+                  onPress={() => handleShareText(selected)}
+                >
+                  <Share2 size={14} color={GlassColors.text} />
+                  <Text style={styles.secondaryBtnText}>Share Receipt Summary</Text>
+                </GlassButton>
+
+                <Text style={styles.sectionLabel}>EDIT RECEIPT</Text>
+                <GlassInput
+                  value={editClient}
+                  onChangeText={setEditClient}
+                  placeholder="Customer Name"
+                />
+                <GlassInput
+                  value={editRail}
+                  onChangeText={setEditRail}
+                  placeholder="Payment Method (Cash, Mobile Money, Card)"
+                />
+                <GlassInput
+                  value={editAmount}
+                  onChangeText={setEditAmount}
+                  placeholder={`Amount (${selected.currency})`}
+                  keyboardType="decimal-pad"
+                />
+                <GlassButton
+                  variant="secondary"
+                  onPress={handleSaveEdit}
+                  disabled={busy}
+                >
+                  {busy ? (
+                    <ActivityIndicator color={GlassColors.text} />
+                  ) : (
+                    <>
+                      <Save size={14} color={GlassColors.text} />
+                      <Text style={styles.secondaryBtnText}>Save Edits</Text>
+                    </>
+                  )}
+                </GlassButton>
+
+                <GlassButton
+                  variant="danger"
+                  onPress={handleDelete}
+                  disabled={busy}
+                >
+                  <Trash2 size={14} color={GlassColors.danger} />
+                  <Text style={styles.dangerBtnText}>Delete Receipt</Text>
+                </GlassButton>
+              </ScrollView>
+            ) : null}
+          </GlassSheet>
+        </KeyboardAvoidingView>
+      </Modal>
+    </LiquidScreen>
+  );
+}
+
+const styles = StyleSheet.create({
+  header: { paddingHorizontal: 16, paddingTop: 14, paddingBottom: 10, gap: 12 },
+  topRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+  },
+  title: { color: GlassColors.text, fontSize: 23, fontWeight: "800", letterSpacing: -0.4 },
+  subtitle: { color: GlassColors.textSecondary, fontSize: 12, marginTop: 2 },
+  closePill: { width: 36, height: 36, paddingHorizontal: 0, paddingVertical: 0 },
+  search: { borderRadius: 999, paddingHorizontal: 16, paddingVertical: 11 },
+  list: { paddingHorizontal: 16, paddingBottom: 36 },
+  emptyBox: { padding: 20, marginTop: 8 },
+  emptyText: { color: GlassColors.textSecondary, fontSize: 13 },
+  card: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    padding: 15,
+    marginBottom: 9,
+  },
+  cardTitle: { color: GlassColors.text, fontSize: 14.5, fontWeight: "700" },
+  cardSub: { color: GlassColors.textSecondary, fontSize: 11.5, marginTop: 3 },
+  amount: { color: GlassColors.accent, fontSize: 14.5, fontWeight: "800", flexShrink: 0 },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(3, 5, 12, 0.72)",
+    justifyContent: "flex-end",
+  },
+  modalHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: 12,
+  },
+  modalTitle: { color: GlassColors.text, fontSize: 17, fontWeight: "800", flex: 1 },
+  actionRow: { flexDirection: "row", gap: 8 },
+  sectionLabel: {
+    color: GlassColors.textMuted,
+    fontSize: 10.5,
+    fontWeight: "800",
+    letterSpacing: 0.9,
+    marginTop: 4,
+  },
+  shareBtnText: { color: GlassColors.accent, fontSize: 12.5, fontWeight: "800" },
+  secondaryBtnText: { color: GlassColors.text, fontSize: 13.5, fontWeight: "700" },
+  dangerBtnText: { color: GlassColors.danger, fontSize: 13.5, fontWeight: "700" },
+});

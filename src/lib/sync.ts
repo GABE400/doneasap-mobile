@@ -77,7 +77,7 @@ export async function enqueueOfflinePosSale(input: {
   clientName: string;
   currency: string;
   rail: string;
-  items: Array<{ productId: string; description: string; quantity: number; unitPrice: number }>;
+  items: Array<{ productId?: string; description: string; quantity: number; unitPrice: number }>;
 }): Promise<{ mutationId: string; receiptNumber: string; totalAmount: number }> {
   const db = await getLocalDb();
   const mutationId = `mut_pos_${generateUuid()}`;
@@ -102,6 +102,7 @@ export async function enqueueOfflinePosSale(input: {
   );
 
   for (const item of input.items) {
+    if (!item.productId) continue;
     await db.runAsync(
       `UPDATE products
        SET stock_quantity = MAX(0, stock_quantity - ?), updated_at = ?

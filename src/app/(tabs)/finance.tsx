@@ -29,14 +29,18 @@ import {
   Trash2,
   Save,
   ArrowRightLeft,
+  Bell,
+  Mail,
 } from "lucide-react-native";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import {
   deleteLocalRecord,
+  listLocalClients,
   listLocalExpenses,
   listLocalInvoices,
   listLocalQuotes,
+  type LocalClient,
   type LocalExpense,
   type LocalInvoice,
   type LocalQuote,
@@ -49,6 +53,7 @@ import {
 import {
   downloadContractPdf,
   downloadRemotePdf,
+  getDocumentUrl,
   viewRemoteDocument,
 } from "@/lib/documents";
 import {
@@ -85,6 +90,7 @@ export default function FinanceScreen() {
   const [invoices, setInvoices] = useState<LocalInvoice[]>([]);
   const [quotes, setQuotes] = useState<LocalQuote[]>([]);
   const [expenses, setExpenses] = useState<LocalExpense[]>([]);
+  const [clients, setClients] = useState<LocalClient[]>([]);
   const [contracts, setContracts] = useState<RemoteContract[]>([]);
   const [loadingContracts, setLoadingContracts] = useState(false);
 
@@ -99,6 +105,7 @@ export default function FinanceScreen() {
   // Invoice Detail / Edit / Payment / Download Modal
   const [selectedInvoice, setSelectedInvoice] = useState<LocalInvoice | null>(null);
   const [invEditClient, setInvEditClient] = useState("");
+  const [invEditEmail, setInvEditEmail] = useState("");
   const [invEditAmount, setInvEditAmount] = useState("");
   const [invEditNotes, setInvEditNotes] = useState("");
   const [paymentAmount, setPaymentAmount] = useState("");
@@ -122,11 +129,17 @@ export default function FinanceScreen() {
   const [downloadingPdf, setDownloadingPdf] = useState(false);
 
   useEffect(() => {
-    Promise.all([listLocalInvoices(), listLocalQuotes(), listLocalExpenses()])
-      .then(([inv, qt, exp]) => {
+    Promise.all([
+      listLocalInvoices(),
+      listLocalQuotes(),
+      listLocalExpenses(),
+      listLocalClients(),
+    ])
+      .then(([inv, qt, exp, cli]) => {
         setInvoices(inv);
         setQuotes(qt);
         setExpenses(exp);
+        setClients(cli);
       })
       .catch(() => {});
   }, [syncVersion]);
@@ -200,6 +213,7 @@ export default function FinanceScreen() {
   const openInvoiceSheet = (inv: LocalInvoice) => {
     setSelectedInvoice(inv);
     setInvEditClient(inv.client_name || "");
+    setInvEditEmail(inv.client_email || "");
     setInvEditAmount(String(inv.amount ?? ""));
     setInvEditNotes(inv.notes || "");
     setPaymentAmount("");
@@ -222,6 +236,7 @@ export default function FinanceScreen() {
         method: "PATCH",
         body: JSON.stringify({
           clientName: invEditClient.trim(),
+          clientEmail: invEditEmail.trim() || undefined,
           amount: numAmt,
           notes: invEditNotes.trim(),
         }),
@@ -233,6 +248,30 @@ export default function FinanceScreen() {
       setSelectedInvoice(null);
       await triggerSync().catch(() => {});
       Alert.alert("Invoice Updated", "Changes saved and synced.");
+    } finally {
+      setBusyInvoice(false);
+    }
+  };
+
+  const handleSendInvoiceReminder = async () => {
+    if (!selectedInvoice) return;
+    if (!isOnline || selectedInvoice.id.startsWith("local_")) {
+      Alert.alert("Sync Required", "Connect online and sync first to send a payment reminder.");
+      return;
+    }
+    setBusyInvoice(true);
+    try {
+      const res = await apiFetch<{ message?: string }>(`/api/invoices/${selectedInvoice.id}/remind`, {
+        method: "POST",
+      });
+      if (!res.ok) {
+        Alert.alert("Reminder Failed", res.error || "Add a client email and save edits first.");
+        return;
+      }
+      Alert.alert(
+        "Reminder Sent",
+        res.data?.message || `Payment reminder sent for ${selectedInvoice.invoice_number}.`
+      );
     } finally {
       setBusyInvoice(false);
     }
@@ -368,6 +407,71 @@ export default function FinanceScreen() {
       setSelectedQuote(null);
       await triggerSync().catch(() => {});
       Alert.alert("Converted!", "A new invoice has been generated from this quotation.");
+    } finally {
+      setBusyQuote(false);
+    }
+  };
+
+  const handleUpdateQuoteStatus = async (nextStatus: "DRAFT" | "SENT" | "ACCEPTED" | "DECLINED") => {
+    if (!selectedQuote) return;
+    if (!isOnline || selectedQuote.id.startsWith("local_")) {
+      Alert.alert("Sync Required", "Connect online and sync first to update quote status.");
+      return;
+    }
+    setBusyQuote(true);
+    try {
+      const res = await apiFetch(`/api/quotes/${selectedQuote.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      if (!res.ok) {
+        Alert.alert("Status Error", res.error || "Could not update quote status.");
+        return;
+      }
+      setSelectedQuote({ ...selectedQuote, status: nextStatus });
+      await triggerSync().catch(() => {});
+    } finally {
+      setBusyQuote(false);
+    }
+  };
+
+  const handleEmailQuote = async () => {
+    if (!selectedQuote) return;
+    if (!isOnline || selectedQuote.id.startsWith("local_")) {
+      Alert.alert("Sync Required", "Connect online and sync first to email this quote.");
+      return;
+    }
+    if (!selectedQuote.client_email) {
+      Alert.alert("Missing Client Email", "This quote has no client email address.");
+      return;
+    }
+    setBusyQuote(true);
+    try {
+      const pdfUrl = getDocumentUrl("quotes", selectedQuote.id);
+      const res = await apiFetch("/api/email/send", {
+        method: "POST",
+        body: JSON.stringify({
+          to: selectedQuote.client_email,
+          subject: `Quotation ${selectedQuote.quote_number} — ${selectedQuote.currency} ${Number(
+            selectedQuote.amount || 0
+          ).toLocaleString()}`,
+          text: `Hi ${selectedQuote.client_name},\n\nPlease review your quotation (${selectedQuote.quote_number}) for ${selectedQuote.currency} ${Number(
+            selectedQuote.amount || 0
+          ).toLocaleString()}.\n\nView or download PDF:\n${pdfUrl}\n\nThank you!`,
+          documentType: "quote",
+          documentId: selectedQuote.id,
+        }),
+      });
+      if (!res.ok) {
+        Alert.alert("Email Failed", res.error || "Could not send quote email.");
+        return;
+      }
+      await apiFetch(`/api/quotes/${selectedQuote.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status: "SENT" }),
+      }).catch(() => {});
+      await triggerSync().catch(() => {});
+      Alert.alert("Quote Emailed", `Sent to ${selectedQuote.client_email}.`);
     } finally {
       setBusyQuote(false);
     }
@@ -597,30 +701,38 @@ export default function FinanceScreen() {
               <Text style={styles.emptyText}>No invoices yet. Tap New to draft one offline.</Text>
             </GlassCard>
           }
-          renderItem={({ item }) => (
-            <Pressable
-              onPress={() => openInvoiceSheet(item)}
-              style={({ pressed }) => [pressed && { opacity: 0.85 }]}
-            >
-              <GlassCard radius={20} interactive style={styles.card}>
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={styles.cardTitle} numberOfLines={1}>
-                    {item.client_name}
-                  </Text>
-                  <Text style={styles.cardSub} numberOfLines={1}>
-                    {item.invoice_number} ·{" "}
-                    <Text style={{ color: statusColor(item.status), fontWeight: "700" }}>
-                      {item.status}
+          renderItem={({ item }) => {
+            const total = Number(item.amount || 0);
+            const paid = Number(item.amount_paid || 0);
+            const balance = Math.max(0, total - paid);
+            const hasPartial = paid > 0 && balance > 0;
+            return (
+              <Pressable
+                onPress={() => openInvoiceSheet(item)}
+                style={({ pressed }) => [pressed && { opacity: 0.85 }]}
+              >
+                <GlassCard radius={20} interactive style={styles.card}>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.cardTitle} numberOfLines={1}>
+                      {item.client_name}
                     </Text>
-                    {" · View / PDF / Edit"}
+                    <Text style={styles.cardSub} numberOfLines={1}>
+                      {item.invoice_number} ·{" "}
+                      <Text style={{ color: statusColor(item.status), fontWeight: "700" }}>
+                        {item.status}
+                      </Text>
+                      {hasPartial
+                        ? ` · Bal ${item.currency} ${balance.toLocaleString()}`
+                        : " · View / PDF / Edit"}
+                    </Text>
+                  </View>
+                  <Text style={styles.amount}>
+                    {item.currency} {total.toLocaleString()}
                   </Text>
-                </View>
-                <Text style={styles.amount}>
-                  {item.currency} {Number(item.amount || 0).toLocaleString()}
-                </Text>
-              </GlassCard>
-            </Pressable>
-          )}
+                </GlassCard>
+              </Pressable>
+            );
+          }}
         />
       ) : activeTab === "quotes" ? (
         <FlatList
@@ -797,6 +909,37 @@ export default function FinanceScreen() {
               showsVerticalScrollIndicator={false}
               contentContainerStyle={{ gap: 12, paddingBottom: 4 }}
             >
+              {activeTab !== "expenses" && clients.length > 0 ? (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.clientChipsRow}
+                >
+                  {clients.slice(0, 12).map((c) => (
+                    <Pressable
+                      key={c.id}
+                      onPress={() => {
+                        setPartyName(c.name);
+                        if (c.email) setEmail(c.email);
+                      }}
+                      style={[
+                        styles.clientChip,
+                        partyName === c.name && styles.clientChipActive,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.clientChipText,
+                          partyName === c.name && styles.clientChipTextActive,
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {c.name}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+              ) : null}
               <GlassInput
                 value={partyName}
                 onChangeText={setPartyName}
@@ -908,12 +1051,40 @@ export default function FinanceScreen() {
                   </View>
                 </GlassGroup>
 
+                {/* Balance Summary */}
+                <GlassCard variant="clear" radius={14} style={styles.balanceCard}>
+                  <View style={styles.balanceRow}>
+                    <Text style={styles.balanceMeta}>
+                      Total: {selectedInvoice.currency}{" "}
+                      {Number(selectedInvoice.amount || 0).toLocaleString()}
+                    </Text>
+                    <Text style={styles.balancePaid}>
+                      Paid: {selectedInvoice.currency}{" "}
+                      {Number(selectedInvoice.amount_paid || 0).toLocaleString()}
+                    </Text>
+                  </View>
+                  <Text style={styles.balanceDue}>
+                    Balance Due: {selectedInvoice.currency}{" "}
+                    {Math.max(
+                      0,
+                      Number(selectedInvoice.amount || 0) - Number(selectedInvoice.amount_paid || 0)
+                    ).toLocaleString()}
+                  </Text>
+                </GlassCard>
+
                 {/* Edit Details */}
                 <Text style={styles.sectionLabel}>EDIT INVOICE DETAILS</Text>
                 <GlassInput
                   value={invEditClient}
                   onChangeText={setInvEditClient}
                   placeholder="Client Name"
+                />
+                <GlassInput
+                  value={invEditEmail}
+                  onChangeText={setInvEditEmail}
+                  placeholder="Client Email (for payment reminders)"
+                  keyboardType="email-address"
+                  autoCapitalize="none"
                 />
                 <GlassInput
                   value={invEditAmount}
@@ -936,6 +1107,17 @@ export default function FinanceScreen() {
                   <Save size={14} color={GlassColors.text} />
                   <Text style={styles.secondaryBtnText}>Save Edits</Text>
                 </GlassButton>
+
+                {selectedInvoice.status.toUpperCase() !== "PAID" ? (
+                  <GlassButton
+                    variant="secondary"
+                    onPress={handleSendInvoiceReminder}
+                    disabled={busyInvoice}
+                  >
+                    <Bell size={14} color={GlassColors.accent} />
+                    <Text style={styles.shareBtnText}>Send Payment Reminder Email</Text>
+                  </GlassButton>
+                ) : null}
 
                 {/* Payment Recording */}
                 {selectedInvoice.status.toUpperCase() !== "PAID" ? (
@@ -1060,6 +1242,39 @@ export default function FinanceScreen() {
                     </GlassButton>
                   </View>
                 </GlassGroup>
+
+                <Text style={styles.sectionLabel}>QUOTE STATUS</Text>
+                <View style={styles.statusChipsWrap}>
+                  {(["DRAFT", "SENT", "ACCEPTED", "DECLINED"] as const).map((st) => {
+                    const active = selectedQuote.status.toUpperCase() === st;
+                    return (
+                      <Pressable
+                        key={st}
+                        onPress={() => handleUpdateQuoteStatus(st)}
+                        disabled={busyQuote}
+                        style={[styles.clientChip, active && styles.clientChipActive]}
+                      >
+                        <Text
+                          style={[
+                            styles.clientChipText,
+                            active && styles.clientChipTextActive,
+                          ]}
+                        >
+                          {st}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
+                <GlassButton
+                  variant="secondary"
+                  onPress={handleEmailQuote}
+                  disabled={busyQuote}
+                >
+                  <Mail size={14} color={GlassColors.accent} />
+                  <Text style={styles.shareBtnText}>Email Quote to Client</Text>
+                </GlassButton>
 
                 <Text style={styles.sectionLabel}>EDIT QUOTATION</Text>
                 <GlassInput
@@ -1331,4 +1546,22 @@ const styles = StyleSheet.create({
   },
   offlineTitle: { color: GlassColors.warning, fontSize: 15, fontWeight: "800" },
   offlineText: { color: GlassColors.textSecondary, fontSize: 12.5, textAlign: "center", lineHeight: 18 },
+  clientChipsRow: { gap: 6, paddingVertical: 2 },
+  statusChipsWrap: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  clientChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: "rgba(255, 255, 255, 0.06)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.12)",
+  },
+  clientChipActive: { backgroundColor: GlassColors.accent, borderColor: GlassColors.accent },
+  clientChipText: { color: GlassColors.textSecondary, fontSize: 11, fontWeight: "700" },
+  clientChipTextActive: { color: GlassColors.accentDark, fontWeight: "800" },
+  balanceCard: { padding: 12, gap: 4 },
+  balanceRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  balanceMeta: { color: GlassColors.textSecondary, fontSize: 12, fontWeight: "600" },
+  balancePaid: { color: GlassColors.success, fontSize: 12, fontWeight: "700" },
+  balanceDue: { color: GlassColors.accent, fontSize: 13.5, fontWeight: "800" },
 });

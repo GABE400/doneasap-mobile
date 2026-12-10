@@ -387,7 +387,12 @@ export default function DashboardScreen() {
         </View>
 
         {/* Recent Receipts */}
-        <GlassSectionHeader title="Recent Sales & Receipts" />
+        <View style={styles.sectionHeaderRow}>
+          <GlassSectionHeader title="Recent Sales & Receipts" />
+          <Pressable onPress={() => router.push("/receipts")} hitSlop={8}>
+            <Text style={styles.seeAllLink}>See All →</Text>
+          </Pressable>
+        </View>
         {recentReceipts.length === 0 ? (
           <GlassCard variant="clear" radius={20} style={styles.emptyBox}>
             <Text style={styles.emptyText}>
@@ -438,6 +443,12 @@ const styles = StyleSheet.create({
   iconOnlyPill: { width: 32, height: 32, paddingHorizontal: 0, paddingVertical: 0 },
   toolsGrid: { gap: 9, marginBottom: 20 },
   toolsRow: { flexDirection: "row", gap: 9 },
+  sectionHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  seeAllLink: { color: GlassColors.accent, fontSize: 12.5, fontWeight: "800", marginBottom: 8 },
   toolWrap: { flex: 1, minWidth: 0 },
   toolCard: { padding: 13, gap: 6 },
   toolTitle: { color: GlassColors.text, fontSize: 12.5, fontWeight: "800", marginTop: 2 },
