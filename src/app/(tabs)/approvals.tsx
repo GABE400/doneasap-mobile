@@ -340,13 +340,18 @@ export default function ApprovalsScreen() {
     }
     setScanning(true);
     try {
-      const res = await apiFetch<{ summary?: string; discoveredCount?: number }>(
-        "/api/prospects/discover",
-        {
-          method: "POST",
-          body: JSON.stringify({ query: scanQuery.trim(), limit: 3 }),
-        }
-      );
+      const res = await apiFetch<{
+        summary?: string;
+        discoveredCount?: number;
+        skippedCompetitors?: number;
+      }>("/api/prospects/discover", {
+        method: "POST",
+        body: JSON.stringify({
+          query: scanQuery.trim(),
+          limit: 3,
+          excludeCompetitors: true,
+        }),
+      });
       if (!res.ok) {
         Alert.alert("Scan Error", res.error || "Could not run prospect discovery.");
         return;
@@ -723,12 +728,15 @@ export default function ApprovalsScreen() {
                 <View style={styles.runnerOrb}>
                   <Radar size={15} color={GlassColors.accent} />
                 </View>
-                <Text style={styles.runnerTitle}>AI Prospect Discovery (MX Verified)</Text>
+                <Text style={styles.runnerTitle}>Find Buyer Leads (Auto-Filters Competitors)</Text>
               </View>
+              <Text style={styles.cardDesc}>
+                Search target client industries you sell to — competitors are skipped automatically.
+              </Text>
               <GlassInput
                 value={scanQuery}
                 onChangeText={setScanQuery}
-                placeholder="e.g. solar companies Lusaka Zambia"
+                placeholder="e.g. private clinics Lusaka, safari lodges, real estate firms"
               />
               <GlassButton onPress={handleDiscoverProspects} disabled={scanning}>
                 {scanning ? (
