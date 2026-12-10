@@ -66,10 +66,40 @@ export async function apiFetch<T = any>(
   }
 
   const url = path.startsWith("http") ? path : `${API_BASE_URL}${path.startsWith("/") ? path : `/${path}`}`;
-  const res = await fetch(url, {
-    ...rest,
-    headers,
-  });
+  const method = (rest.method || "GET").toUpperCase();
+  const canRetry = (method === "GET" || method === "HEAD") && !rest.signal;
+
+  let res: Response | null = null;
+  let lastNetworkError: unknown = null;
+
+  for (let attempt = 0; attempt < (canRetry ? 2 : 1); attempt++) {
+    try {
+      res = await fetch(url, {
+        ...rest,
+        headers,
+      });
+      lastNetworkError = null;
+      break;
+    } catch (err) {
+      lastNetworkError = err;
+      if (canRetry && attempt === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+    }
+  }
+
+  if (!res) {
+    const isAbort =
+      lastNetworkError instanceof Error && lastNetworkError.name === "AbortError";
+    return {
+      ok: false,
+      status: 0,
+      data: {} as T,
+      error: isAbort
+        ? "Request timed out. Please try again."
+        : "Network connection lost. Please check your internet and try again.",
+    };
+  }
 
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   return {
