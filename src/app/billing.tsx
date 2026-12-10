@@ -24,6 +24,7 @@ import {
   Trash2,
   ExternalLink,
   AlertTriangle,
+  Tag,
 } from "lucide-react-native";
 import type { PurchasesOffering, PurchasesPackage } from "react-native-purchases";
 import { apiFetch } from "@/lib/api";
@@ -32,6 +33,7 @@ import {
   getMobileManagementUrl,
   getMobileOfferings,
   isRevenueCatKeyConfigured,
+  presentIosOfferCodeRedemption,
   purchaseMobilePackage,
   restoreMobilePurchases,
 } from "@/lib/revenuecat";
@@ -210,6 +212,18 @@ export default function BillingScreen() {
   const handleManageSubscription = async () => {
     const url = await getMobileManagementUrl();
     openExternalUrl(url);
+  };
+
+  const handleRedeemIosOfferCode = async () => {
+    const res = await presentIosOfferCodeRedemption();
+    if (!res.supported && res.error) {
+      Alert.alert("Offer Codes", res.error);
+      return;
+    }
+    const updated = await syncBillingAfterPurchase();
+    if (updated?.hasAccess) {
+      router.replace("/(tabs)");
+    }
   };
 
   const handleResendVerification = async () => {
@@ -484,6 +498,13 @@ export default function BillingScreen() {
                 {restoring ? "Restoring..." : "Restore Store Purchases"}
               </Text>
             </GlassButton>
+
+            {Platform.OS === "ios" ? (
+              <GlassButton variant="secondary" onPress={handleRedeemIosOfferCode}>
+                <Tag size={14} color={GlassColors.accent} />
+                <Text style={styles.secondaryBtnText}>Redeem App Store Offer Code</Text>
+              </GlassButton>
+            ) : null}
           </View>
         )}
 

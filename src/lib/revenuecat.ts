@@ -214,3 +214,31 @@ export async function restoreMobilePurchases(): Promise<{
     };
   }
 }
+
+/**
+ * Opens Apple's native App Store Offer Code redemption sheet (100% Guideline 3.1.1 compliant).
+ */
+export async function presentIosOfferCodeRedemption(): Promise<{
+  supported: boolean;
+  error?: string;
+}> {
+  if (Platform.OS !== "ios") {
+    return { supported: false };
+  }
+  const Purchases = getPurchasesModule();
+  if (!isConfigured || !Purchases) {
+    return {
+      supported: false,
+      error: "App Store offer code redemption requires an installed iOS app build.",
+    };
+  }
+  try {
+    await Purchases.presentCodeRedemptionSheet();
+    return { supported: true };
+  } catch (err: any) {
+    return {
+      supported: false,
+      error: sanitizePurchaseError(err, "Unable to open App Store offer code sheet right now."),
+    };
+  }
+}
