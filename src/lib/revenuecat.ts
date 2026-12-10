@@ -14,10 +14,14 @@ export function isRevenueCatKeyConfigured(): boolean {
 }
 
 /**
- * Initializes RevenueCat with DoneAsap's canonical `user.id` so purchases
- * on iOS App Store / Google Play sync cleanly via `/api/billing/revenuecat-webhook`.
+ * Initializes RevenueCat with DoneAsap's canonical `user.id` and attaches
+ * `$email` + `$displayName` subscriber attributes so purchases on iOS App Store
+ * and Google Play sync reliably via `/api/billing/revenuecat-webhook`.
  */
-export async function initRevenueCat(userId: string): Promise<boolean> {
+export async function initRevenueCat(
+  userId: string,
+  profile?: { email?: string | null; name?: string | null }
+): Promise<boolean> {
   if (Platform.OS === "web") return false;
   const apiKey =
     Platform.OS === "ios"
@@ -33,12 +37,34 @@ export async function initRevenueCat(userId: string): Promise<boolean> {
     } else {
       await Purchases.logIn(userId);
     }
+    if (profile?.email?.trim()) {
+      await Purchases.setEmail(profile.email.trim().toLowerCase()).catch(() => {});
+    }
+    if (profile?.name?.trim()) {
+      await Purchases.setDisplayName(profile.name.trim()).catch(() => {});
+    }
     return true;
   } catch (err) {
     if (__DEV__) {
       console.warn("Mobile billing init skipped:", err);
     }
     return false;
+  }
+}
+
+/**
+ * Logs out the current RevenueCat user when signing out of DoneAsap so
+ * switching accounts on a shared device never leaks entitlements.
+ */
+export async function logoutRevenueCat(): Promise<void> {
+  if (!isConfigured || Platform.OS === "web") return;
+  try {
+    const isAnon = await Purchases.isAnonymous();
+    if (!isAnon) {
+      await Purchases.logOut();
+    }
+  } catch {
+    // Non-fatal on offline sign-out
   }
 }
 
@@ -52,6 +78,20 @@ export async function getMobileOfferings(): Promise<PurchasesOffering | null> {
   }
 }
 
+export async function getMobileManagementUrl(): Promise<string> {
+  const fallback =
+    Platform.OS === "ios"
+      ? "https://apps.apple.com/account/subscriptions"
+      : "https://play.google.com/store/account/subscriptions";
+  if (!isConfigured || Platform.OS === "web") return fallback;
+  try {
+    const info = await Purchases.getCustomerInfo();
+    return info.managementURL || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 function sanitizePurchaseError(err: any, fallback: string): string {
   const raw = typeof err?.message === "string" ? err.message : "";
   if (!raw || /revenuecat|purchases|offering|sdk|api[\s_-]?key|sqlite|expo/i.test(raw)) {
@@ -62,10 +102,16 @@ function sanitizePurchaseError(err: any, fallback: string): string {
 
 export async function purchaseMobilePackage(
   pkg: PurchasesPackage
-): Promise<{ success: boolean; cancelled?: boolean; error?: string }> {
+): Promise<{
+  success: boolean;
+  hasActiveEntitlement?: boolean;
+  cancelled?: boolean;
+  error?: string;
+}> {
   try {
-    await Purchases.purchasePackage(pkg);
-    return { success: true };
+    const { customerInfo } = await Purchases.purchasePackage(pkg);
+    const hasActiveEntitlement = Object.keys(customerInfo?.entitlements?.active || {}).length > 0;
+    return { success: true, hasActiveEntitlement };
   } catch (err: any) {
     if (err?.userCancelled) {
       return { success: false, cancelled: true };
@@ -77,10 +123,15 @@ export async function purchaseMobilePackage(
   }
 }
 
-export async function restoreMobilePurchases(): Promise<{ success: boolean; error?: string }> {
+export async function restoreMobilePurchases(): Promise<{
+  success: boolean;
+  hasActiveEntitlement?: boolean;
+  error?: string;
+}> {
   try {
-    await Purchases.restorePurchases();
-    return { success: true };
+    const customerInfo = await Purchases.restorePurchases();
+    const hasActiveEntitlement = Object.keys(customerInfo?.entitlements?.active || {}).length > 0;
+    return { success: true, hasActiveEntitlement };
   } catch (err: any) {
     return {
       success: false,

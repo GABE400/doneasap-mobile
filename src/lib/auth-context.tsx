@@ -3,7 +3,7 @@ import NetInfo from "@react-native-community/netinfo";
 import { apiFetch, getStoredToken, saveStoredToken } from "./api";
 import { clearLocalUserData, countPendingMutations, getSyncMeta, setSyncMeta } from "./db";
 import { syncWithServer, type SyncRunSummary } from "./sync";
-import { initRevenueCat } from "./revenuecat";
+import { initRevenueCat, logoutRevenueCat } from "./revenuecat";
 
 export interface MobileUser {
   id: string;
@@ -48,7 +48,8 @@ interface AuthContextValue {
   deleteAccount: (password: string) => Promise<{ ok: boolean; error?: string }>;
   triggerSync: () => Promise<SyncRunSummary | null>;
   refreshUser: () => Promise<MobileUser | null>;
-  refreshBilling: () => Promise<void>;
+  refreshBilling: () => Promise<MobileEntitlement | null>;
+  syncBillingAfterPurchase: () => Promise<MobileEntitlement | null>;
   refreshLocalCounters: () => Promise<void>;
 }
 
@@ -88,7 +89,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return null;
   }, []);
 
-  const refreshBilling = useCallback(async () => {
+  const refreshBilling = useCallback(async (): Promise<MobileEntitlement | null> => {
     try {
       const res = await apiFetch<any>("/api/billing/status");
       if (res.ok && res.data) {
@@ -104,11 +105,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         };
         setEntitlement(nextEnt);
         await setSyncMeta("cached_entitlement_json", JSON.stringify(nextEnt)).catch(() => {});
+        return nextEnt;
       }
     } catch {
       // Keep cached entitlement when offline
     }
+    return null;
   }, []);
+
+  /**
+   * Polls /api/billing/status briefly after an App Store / Play Store purchase so
+   * the RevenueCat server-to-server webhook (~1-3s) has time to update Postgres.
+   */
+  const syncBillingAfterPurchase = useCallback(async (): Promise<MobileEntitlement | null> => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const ent = await refreshBilling();
+      if (ent?.hasAccess) {
+        return ent;
+      }
+      if (attempt < 2) {
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+      }
+    }
+    return refreshBilling();
+  }, [refreshBilling]);
 
   const triggerSync = useCallback(async (): Promise<SyncRunSummary | null> => {
     if (isSyncing) return null;
@@ -159,7 +179,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           if (active && me.ok && me.data?.user) {
             setUser(me.data.user);
             await setSyncMeta("cached_user_json", JSON.stringify(me.data.user)).catch(() => {});
-            initRevenueCat(me.data.user.id).catch(() => {});
+            initRevenueCat(me.data.user.id, {
+              email: me.data.user.email,
+              name: me.data.user.name,
+            }).catch(() => {});
             await refreshBilling();
             await triggerSync();
           } else if (active && (me.status === 401 || (me.ok && me.data?.user === null))) {
@@ -210,7 +233,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await saveStoredToken(res.data.sessionToken);
     setUser(res.data.user);
     await setSyncMeta("cached_user_json", JSON.stringify(res.data.user)).catch(() => {});
-    initRevenueCat(res.data.user.id).catch(() => {});
+    initRevenueCat(res.data.user.id, {
+      email: res.data.user.email,
+      name: res.data.user.name,
+    }).catch(() => {});
     await refreshBilling();
     await triggerSync();
     return { ok: true };
@@ -234,7 +260,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await saveStoredToken(res.data.sessionToken);
     setUser(res.data.user);
     await setSyncMeta("cached_user_json", JSON.stringify(res.data.user)).catch(() => {});
-    initRevenueCat(res.data.user.id).catch(() => {});
+    initRevenueCat(res.data.user.id, {
+      email: res.data.user.email,
+      name: res.data.user.name,
+    }).catch(() => {});
     await refreshBilling();
     await triggerSync();
     return { ok: true };
@@ -246,6 +275,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // Ignore offline logout error
     }
+    await logoutRevenueCat().catch(() => {});
     await saveStoredToken(null);
     await clearLocalUserData();
     setUser(null);
@@ -262,6 +292,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!res.ok) {
       return { ok: false, error: res.error || "Could not delete account." };
     }
+    await logoutRevenueCat().catch(() => {});
     await saveStoredToken(null);
     await clearLocalUserData();
     setUser(null);
@@ -289,6 +320,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         triggerSync,
         refreshUser,
         refreshBilling,
+        syncBillingAfterPurchase,
         refreshLocalCounters,
       }}
     >

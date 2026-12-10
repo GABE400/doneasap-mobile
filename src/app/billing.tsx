@@ -29,6 +29,7 @@ import type { PurchasesOffering, PurchasesPackage } from "react-native-purchases
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import {
+  getMobileManagementUrl,
   getMobileOfferings,
   isRevenueCatKeyConfigured,
   purchaseMobilePackage,
@@ -113,7 +114,7 @@ function formatStoreLabel(store: string | null | undefined): string {
 
 export default function BillingScreen() {
   const router = useRouter();
-  const { user, entitlement, isOnline, refreshBilling, logout, deleteAccount } = useAuth();
+  const { user, entitlement, isOnline, syncBillingAfterPurchase, logout, deleteAccount } = useAuth();
   const [cycle, setCycle] = useState<"monthly" | "annual">("annual");
   const [offering, setOffering] = useState<PurchasesOffering | null>(null);
   const [busyTier, setBusyTier] = useState<string | null>(null);
@@ -162,8 +163,11 @@ export default function BillingScreen() {
     try {
       const res = await purchaseMobilePackage(pkg);
       if (res.success) {
-        await refreshBilling();
-        Alert.alert("Subscribed!", "Your DoneAsap plan is active across mobile and web.");
+        await syncBillingAfterPurchase();
+        Alert.alert(
+          "Subscribed!",
+          "Your DoneAsap plan is active and synced across mobile and web."
+        );
       } else if (!res.cancelled && res.error) {
         Alert.alert("Purchase Error", res.error);
       }
@@ -176,14 +180,23 @@ export default function BillingScreen() {
     setRestoring(true);
     try {
       const res = await restoreMobilePurchases();
-      await refreshBilling();
+      await syncBillingAfterPurchase();
       Alert.alert(
         res.success ? "Restored" : "Restore Failed",
-        res.success ? "Checked App Store / Google Play purchases." : res.error || "Try again."
+        res.success
+          ? res.hasActiveEntitlement
+            ? "Active store subscription restored and synced!"
+            : "Checked App Store / Google Play purchases — no active subscription found."
+          : res.error || "Try again."
       );
     } finally {
       setRestoring(false);
     }
+  };
+
+  const handleManageSubscription = async () => {
+    const url = await getMobileManagementUrl();
+    openExternalUrl(url);
   };
 
   const handleResendVerification = async () => {
@@ -313,6 +326,16 @@ export default function BillingScreen() {
           </Text>
           {entitlement?.daysRemaining !== null && entitlement?.daysRemaining !== undefined ? (
             <Text style={styles.meta}>Days remaining: {entitlement.daysRemaining}</Text>
+          ) : null}
+          {entitlement?.hasAccess && entitlement?.billingProvider === "revenuecat" ? (
+            <GlassButton
+              variant="secondary"
+              onPress={handleManageSubscription}
+              style={{ marginTop: 8, paddingVertical: 10 }}
+            >
+              <ExternalLink size={14} color={GlassColors.accent} />
+              <Text style={styles.secondaryBtnText}>Manage Store Subscription</Text>
+            </GlassButton>
           ) : null}
         </GlassCard>
 
