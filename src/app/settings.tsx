@@ -23,6 +23,8 @@ import {
   User,
   Lock,
   LogOut,
+  KeyRound,
+  Trash2,
 } from "lucide-react-native";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
@@ -36,6 +38,20 @@ import {
 } from "@/components/liquid-glass";
 
 const CURRENCY_PRESETS = ["USD", "ZMW", "ZAR", "KES", "NGN", "GBP", "EUR"] as const;
+const AI_PROVIDERS = [
+  { id: "openrouter", label: "OpenRouter" },
+  { id: "openai", label: "OpenAI" },
+  { id: "anthropic", label: "Anthropic" },
+  { id: "google", label: "Gemini" },
+] as const;
+
+interface AiKeyItem {
+  id: string;
+  provider: string;
+  default_model?: string | null;
+  key_hint?: string | null;
+  is_active?: boolean;
+}
 
 interface OrgBranding {
   name?: string;
@@ -62,11 +78,18 @@ interface UserProfile {
 export default function SettingsScreen() {
   const router = useRouter();
   const { user, isOnline, refreshUser, refreshBilling, logout } = useAuth();
-  const [section, setSection] = useState<"profile" | "workspace">("profile");
+  const [section, setSection] = useState<"profile" | "workspace" | "ai">("profile");
   const [loading, setLoading] = useState(true);
   const [savingProfile, setSavingProfile] = useState(false);
   const [savingPassword, setSavingPassword] = useState(false);
   const [savingWorkspace, setSavingWorkspace] = useState(false);
+
+  // BYOK AI Keys
+  const [aiKeys, setAiKeys] = useState<AiKeyItem[]>([]);
+  const [aiProvider, setAiProvider] = useState<string>("openrouter");
+  const [aiApiKey, setAiApiKey] = useState("");
+  const [aiModel, setAiModel] = useState("");
+  const [savingKey, setSavingKey] = useState(false);
 
   // Profile fields
   const [fullName, setFullName] = useState(user?.name || "");
@@ -98,10 +121,14 @@ export default function SettingsScreen() {
     }
     setLoading(true);
     try {
-      const [profRes, orgRes] = await Promise.all([
+      const [profRes, orgRes, keysRes] = await Promise.all([
         apiFetch<{ profile?: UserProfile }>("/api/auth/profile"),
         apiFetch<{ organization?: OrgBranding }>("/api/settings/branding"),
+        apiFetch<{ userKeys?: AiKeyItem[] }>("/api/ai/keys"),
       ]);
+      if (keysRes.ok && Array.isArray(keysRes.data?.userKeys)) {
+        setAiKeys(keysRes.data.userKeys);
+      }
       if (profRes.ok && profRes.data?.profile) {
         const p = profRes.data.profile;
         setFullName(p.name || user?.name || "");
@@ -228,6 +255,57 @@ export default function SettingsScreen() {
     }
   };
 
+  const handleAddAiKey = async () => {
+    if (!isOnline) {
+      Alert.alert("Offline", "Reconnect to add a BYOK AI key.");
+      return;
+    }
+    if (!aiApiKey.trim()) {
+      Alert.alert("API Key Required", "Paste your provider API key.");
+      return;
+    }
+    setSavingKey(true);
+    try {
+      const res = await apiFetch("/api/ai/keys", {
+        method: "POST",
+        body: JSON.stringify({
+          provider: aiProvider,
+          apiKey: aiApiKey.trim(),
+          defaultModel: aiModel.trim() || undefined,
+          scope: "workspace",
+        }),
+      });
+      if (!res.ok) {
+        Alert.alert("Key Error", res.error || "Could not save AI key.");
+        return;
+      }
+      setAiApiKey("");
+      setAiModel("");
+      await loadSettings();
+      Alert.alert("BYOK Key Saved", "Your encrypted API key is active for unlimited BYOK runs.");
+    } finally {
+      setSavingKey(false);
+    }
+  };
+
+  const handleDeleteAiKey = (item: AiKeyItem) => {
+    Alert.alert(`Remove ${item.provider.toUpperCase()} key?`, "Switch back to platform AI credits?", [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Remove",
+        style: "destructive",
+        onPress: async () => {
+          const res = await apiFetch(`/api/ai/keys/${item.id}`, { method: "DELETE" });
+          if (!res.ok) {
+            Alert.alert("Error", res.error || "Could not delete key.");
+            return;
+          }
+          await loadSettings();
+        },
+      },
+    ]);
+  };
+
   const handleConfirmLogout = () => {
     Alert.alert(
       "Sign Out of DoneAsap?",
@@ -303,8 +381,24 @@ export default function SettingsScreen() {
               />
               <Text
                 style={[styles.segmentText, section === "workspace" && styles.segmentTextActive]}
+                numberOfLines={1}
               >
-                Workspace &amp; Tax
+                Workspace
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => setSection("ai")}
+              style={[styles.segmentBtn, section === "ai" && styles.segmentBtnActive]}
+            >
+              <KeyRound
+                size={13}
+                color={section === "ai" ? GlassColors.accentDark : GlassColors.textSecondary}
+              />
+              <Text
+                style={[styles.segmentText, section === "ai" && styles.segmentTextActive]}
+                numberOfLines={1}
+              >
+                AI Keys
               </Text>
             </Pressable>
           </GlassCard>
@@ -468,7 +562,7 @@ export default function SettingsScreen() {
                 </GlassButton>
               </GlassCard>
             </>
-          ) : (
+          ) : section === "workspace" ? (
             <>
               <GlassCard style={styles.card}>
                 <View style={styles.cardHeader}>
@@ -588,6 +682,87 @@ export default function SettingsScreen() {
                 </GlassButton>
               </GlassCard>
             </>
+          ) : (
+            <>
+              <GlassCard style={styles.card}>
+                <View style={styles.cardHeader}>
+                  <View style={styles.iconOrb}>
+                    <KeyRound size={15} color={GlassColors.accent} />
+                  </View>
+                  <Text style={styles.cardTitle}>Bring Your Own AI Key (BYOK)</Text>
+                </View>
+                <Text style={styles.switchSub}>
+                  Add your own encrypted provider key for unlimited BYOK AI agent runs.
+                </Text>
+
+                <Text style={styles.label}>PROVIDER</Text>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                  {AI_PROVIDERS.map((p) => {
+                    const active = aiProvider === p.id;
+                    return (
+                      <Pressable
+                        key={p.id}
+                        onPress={() => setAiProvider(p.id)}
+                        style={[styles.chip, active && styles.chipActive]}
+                      >
+                        <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                          {p.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
+                <Text style={styles.label}>API KEY *</Text>
+                <GlassInput
+                  value={aiApiKey}
+                  onChangeText={setAiApiKey}
+                  placeholder="sk-..."
+                  secureTextEntry
+                  autoCapitalize="none"
+                />
+
+                <Text style={styles.label}>PREFERRED MODEL (OPTIONAL)</Text>
+                <GlassInput
+                  value={aiModel}
+                  onChangeText={setAiModel}
+                  placeholder="e.g. gpt-4o-mini or gemini-2.5-flash"
+                  autoCapitalize="none"
+                />
+
+                <GlassButton onPress={handleAddAiKey} disabled={savingKey} style={{ marginTop: 4 }}>
+                  {savingKey ? (
+                    <ActivityIndicator color={GlassColors.accentDark} />
+                  ) : (
+                    <>
+                      <KeyRound size={14} color={GlassColors.accentDark} />
+                      <Text style={styles.saveText}>Save Encrypted Key</Text>
+                    </>
+                  )}
+                </GlassButton>
+              </GlassCard>
+
+              {aiKeys.length > 0 ? (
+                <GlassCard style={styles.card}>
+                  <Text style={styles.cardTitle}>Saved Workspace Keys ({aiKeys.length})</Text>
+                  {aiKeys.map((k) => (
+                    <View key={k.id} style={styles.keyRow}>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text style={styles.switchTitle}>
+                          {k.provider.toUpperCase()} {k.key_hint ? `(${k.key_hint})` : ""}
+                        </Text>
+                        <Text style={styles.switchSub} numberOfLines={1}>
+                          {k.default_model || "Default model"} · {k.is_active ? "Active" : "Inactive"}
+                        </Text>
+                      </View>
+                      <Pressable onPress={() => handleDeleteAiKey(k)} hitSlop={10}>
+                        <Trash2 size={15} color={GlassColors.danger} />
+                      </Pressable>
+                    </View>
+                  ))}
+                </GlassCard>
+              ) : null}
+            </>
           )}
 
           {/* Always-Accessible Sign Out Button */}
@@ -702,4 +877,12 @@ const styles = StyleSheet.create({
   saveText: { color: GlassColors.accentDark, fontSize: 15, fontWeight: "800" },
   secondaryBtnText: { color: GlassColors.text, fontSize: 14, fontWeight: "700" },
   logoutText: { color: GlassColors.danger, fontSize: 14, fontWeight: "700" },
+  keyRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingVertical: 8,
+    borderTopWidth: 1,
+    borderTopColor: "rgba(255, 255, 255, 0.08)",
+  },
 });
