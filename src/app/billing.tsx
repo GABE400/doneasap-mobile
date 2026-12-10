@@ -127,6 +127,13 @@ export default function BillingScreen() {
 
   const isManagedOnWeb =
     entitlement?.hasAccess && entitlement?.billingProvider === "dodo";
+  const isPaywallGate = Boolean(
+    user &&
+      user.role !== "admin" &&
+      entitlement &&
+      !entitlement.hasAccess &&
+      entitlement.accessMode === "activation_required"
+  );
 
   useEffect(() => {
     if (!isManagedOnWeb && isRevenueCatKeyConfigured()) {
@@ -163,11 +170,14 @@ export default function BillingScreen() {
     try {
       const res = await purchaseMobilePackage(pkg);
       if (res.success) {
-        await syncBillingAfterPurchase();
+        const updated = await syncBillingAfterPurchase();
         Alert.alert(
           "Subscribed!",
           "Your DoneAsap plan is active and synced across mobile and web."
         );
+        if (updated?.hasAccess || res.hasActiveEntitlement) {
+          router.replace("/(tabs)");
+        }
       } else if (!res.cancelled && res.error) {
         Alert.alert("Purchase Error", res.error);
       }
@@ -180,15 +190,18 @@ export default function BillingScreen() {
     setRestoring(true);
     try {
       const res = await restoreMobilePurchases();
-      await syncBillingAfterPurchase();
+      const updated = await syncBillingAfterPurchase();
       Alert.alert(
         res.success ? "Restored" : "Restore Failed",
         res.success
-          ? res.hasActiveEntitlement
+          ? res.hasActiveEntitlement || updated?.hasAccess
             ? "Active store subscription restored and synced!"
             : "Checked App Store / Google Play purchases — no active subscription found."
           : res.error || "Try again."
       );
+      if (updated?.hasAccess || res.hasActiveEntitlement) {
+        router.replace("/(tabs)");
+      }
     } finally {
       setRestoring(false);
     }
@@ -259,16 +272,29 @@ export default function BillingScreen() {
         <View style={styles.topRow}>
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={styles.title} numberOfLines={1}>
-              Billing &amp; Account
+              {isPaywallGate ? "Activate Your Workspace" : "Billing & Account"}
             </Text>
             <Text style={styles.subtitle} numberOfLines={1}>
               {user?.email}
             </Text>
           </View>
-          <GlassPill onPress={() => router.back()} style={styles.closePill}>
-            <X size={16} color={GlassColors.text} />
-          </GlassPill>
+          {!isPaywallGate ? (
+            <GlassPill onPress={() => router.back()} style={styles.closePill}>
+              <X size={16} color={GlassColors.text} />
+            </GlassPill>
+          ) : null}
         </View>
+
+        {isPaywallGate ? (
+          <GlassCard variant="accent" style={styles.card}>
+            <Text style={styles.cardTitle}>Start Your 7-Day Free Trial</Text>
+            <Text style={styles.meta}>
+              Choose a plan below to unlock offline POS, CRM, invoicing, contracts, and your AI
+              agent fleet across mobile and web. Already subscribed on doneasap.app? Tap Restore
+              below or sign in with that account.
+            </Text>
+          </GlassCard>
+        ) : null}
 
         {/* Unverified Email Banner */}
         {user?.emailVerified === false ? (

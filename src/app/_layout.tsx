@@ -11,7 +11,7 @@ import { LiquidSplashOverlay } from "@/components/splash-overlay";
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
 function AuthGate() {
-  const { user, isLoading } = useAuth();
+  const { user, entitlement, isLoading } = useAuth();
   const segments = useSegments();
   const router = useRouter();
 
@@ -22,14 +22,32 @@ function AuthGate() {
       segments[0] === "signup" ||
       segments[0] === "forgot-password";
     const inOnboarding = segments[0] === "onboarding";
+    const inBilling = segments[0] === "billing";
+
+    const needsActivation = Boolean(
+      user &&
+        user.onboardingCompleted !== false &&
+        user.role !== "admin" &&
+        entitlement &&
+        !entitlement.hasAccess &&
+        entitlement.accessMode === "activation_required"
+    );
+
     if (!user && !inAuthRoute) {
       router.replace("/login");
     } else if (user && user.onboardingCompleted === false && !inOnboarding) {
       router.replace("/onboarding");
-    } else if (user && user.onboardingCompleted !== false && (inAuthRoute || inOnboarding)) {
+    } else if (needsActivation && !inBilling) {
+      router.replace("/billing");
+    } else if (
+      user &&
+      user.onboardingCompleted !== false &&
+      !needsActivation &&
+      (inAuthRoute || inOnboarding)
+    ) {
       router.replace("/(tabs)");
     }
-  }, [user, isLoading, segments, router]);
+  }, [user, entitlement, isLoading, segments, router]);
 
   return (
     <View style={{ flex: 1, backgroundColor: GlassColors.bg }}>
