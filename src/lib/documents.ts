@@ -74,6 +74,94 @@ function escapeHtml(text: string): string {
     .replace(/"/g, "&quot;");
 }
 
+export async function downloadLocalReceiptPdf(params: {
+  receiptNumber: string;
+  clientName: string;
+  amount: number;
+  currency: string;
+  rail?: string | null;
+  createdAt?: string | null;
+  orgName?: string | null;
+  items?: Array<{ description?: string; quantity?: number; unitPrice?: number }>;
+}): Promise<void> {
+  try {
+    const rowsHtml =
+      params.items && params.items.length > 0
+        ? params.items
+            .map((i) => {
+              const qty = Number(i.quantity || 1);
+              const price = Number(i.unitPrice || 0);
+              return `<tr>
+                <td style="padding:8px 0;border-bottom:1px solid #e5e7eb;">${escapeHtml(i.description || "Item")}</td>
+                <td style="padding:8px 0;border-bottom:1px solid #e5e7eb;text-align:center;">${qty}</td>
+                <td style="padding:8px 0;border-bottom:1px solid #e5e7eb;text-align:right;">${escapeHtml(params.currency)} ${(qty * price).toLocaleString()}</td>
+              </tr>`;
+            })
+            .join("")
+        : `<tr>
+            <td style="padding:8px 0;border-bottom:1px solid #e5e7eb;">Point of Sale Purchase</td>
+            <td style="padding:8px 0;border-bottom:1px solid #e5e7eb;text-align:center;">1</td>
+            <td style="padding:8px 0;border-bottom:1px solid #e5e7eb;text-align:right;">${escapeHtml(params.currency)} ${Number(params.amount || 0).toLocaleString()}</td>
+          </tr>`;
+
+    const html = `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #111827; padding: 32px; max-width: 520px; margin: 0 auto; }
+  .brand { font-size: 18px; font-weight: 800; letter-spacing: -0.3px; }
+  .badge { display: inline-block; background: #DCFCE7; color: #166534; padding: 3px 10px; border-radius: 999px; font-size: 11px; font-weight: 800; margin-top: 6px; }
+  .meta { margin: 16px 0; font-size: 13px; color: #4B5563; line-height: 1.6; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 12px; }
+  th { text-align: left; font-size: 11px; text-transform: uppercase; color: #6B7280; padding-bottom: 6px; border-bottom: 2px solid #111827; }
+  .total { margin-top: 18px; padding-top: 12px; border-top: 2px solid #111827; display: flex; justify-content: space-between; font-size: 17px; font-weight: 800; }
+  .footer { margin-top: 28px; font-size: 11px; color: #9CA3AF; text-align: center; }
+</style>
+</head>
+<body>
+  <div class="brand">${escapeHtml(params.orgName || "DoneAsap Workspace")}</div>
+  <span class="badge">PAID RECEIPT · ${escapeHtml(params.receiptNumber)}</span>
+  <div class="meta">
+    Customer: <strong>${escapeHtml(params.clientName)}</strong><br/>
+    Payment Method: <strong>${escapeHtml(params.rail || "Cash / POS")}</strong><br/>
+    Date: ${escapeHtml(params.createdAt ? new Date(params.createdAt).toLocaleString() : new Date().toLocaleString())}
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th>Item</th>
+        <th style="text-align:center;">Qty</th>
+        <th style="text-align:right;">Total</th>
+      </tr>
+    </thead>
+    <tbody>${rowsHtml}</tbody>
+  </table>
+  <div class="total">
+    <span>Total Paid</span>
+    <span>${escapeHtml(params.currency)} ${Number(params.amount || 0).toLocaleString()}</span>
+  </div>
+  <div class="footer">Issued via DoneAsap Business OS</div>
+</body>
+</html>`;
+
+    const { uri } = await Print.printToFileAsync({ html });
+    const canShare = await Sharing.isAvailableAsync();
+    if (canShare) {
+      await Sharing.shareAsync(uri, {
+        mimeType: "application/pdf",
+        UTI: "com.adobe.pdf",
+        dialogTitle: `${params.receiptNumber}.pdf`,
+      });
+    } else {
+      await Print.printAsync({ html });
+    }
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : "Could not generate receipt PDF.";
+    Alert.alert("Receipt PDF Error", msg);
+  }
+}
+
 export async function downloadContractPdf(params: {
   title: string;
   client: string;

@@ -25,7 +25,11 @@ import {
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { deleteLocalRecord, listLocalReceipts, type LocalReceipt } from "@/lib/db";
-import { downloadRemotePdf, viewRemoteDocument } from "@/lib/documents";
+import {
+  downloadLocalReceiptPdf,
+  downloadRemotePdf,
+  viewRemoteDocument,
+} from "@/lib/documents";
 import {
   GlassButton,
   GlassCard,
@@ -39,7 +43,7 @@ import {
 
 export default function ReceiptsScreen() {
   const router = useRouter();
-  const { isOnline, syncVersion, triggerSync, refreshLocalCounters } = useAuth();
+  const { user, isOnline, syncVersion, triggerSync, refreshLocalCounters } = useAuth();
   const [receipts, setReceipts] = useState<LocalReceipt[]>([]);
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<LocalReceipt | null>(null);
@@ -67,10 +71,35 @@ export default function ReceiptsScreen() {
     setEditAmount(String(r.amount ?? ""));
   };
 
+  const parseReceiptItems = (
+    raw?: string | null
+  ): Array<{ description?: string; quantity?: number; unitPrice?: number }> => {
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  };
+
   const handleDownload = async (r: LocalReceipt) => {
     setDownloading(true);
     try {
-      await downloadRemotePdf("receipts", r.id, `${r.receipt_number}.pdf`);
+      if (r.id.startsWith("local_") || !isOnline) {
+        await downloadLocalReceiptPdf({
+          receiptNumber: r.receipt_number,
+          clientName: r.client_name,
+          amount: Number(r.amount || 0),
+          currency: r.currency,
+          rail: r.rail,
+          createdAt: r.created_at,
+          orgName: user?.organizationName,
+          items: parseReceiptItems(r.items_json),
+        });
+      } else {
+        await downloadRemotePdf("receipts", r.id, `${r.receipt_number}.pdf`);
+      }
     } finally {
       setDownloading(false);
     }
@@ -243,6 +272,35 @@ export default function ReceiptsScreen() {
                 showsVerticalScrollIndicator={false}
                 keyboardShouldPersistTaps="handled"
               >
+                {/* Itemized Breakdown Preview */}
+                <GlassCard variant="clear" radius={16} style={styles.summaryBox}>
+                  <View style={styles.summaryTop}>
+                    <Text style={styles.cardTitle}>{selected.client_name}</Text>
+                    <Text style={styles.amount}>
+                      {selected.currency} {Number(selected.amount || 0).toLocaleString()}
+                    </Text>
+                  </View>
+                  <Text style={styles.cardSub}>
+                    {selected.rail || "POS"} ·{" "}
+                    {selected.created_at ? new Date(selected.created_at).toLocaleString() : "Recent"}
+                  </Text>
+                  {parseReceiptItems(selected.items_json).length > 0 ? (
+                    <View style={styles.itemsWrap}>
+                      {parseReceiptItems(selected.items_json).map((it, idx) => (
+                        <View key={idx} style={styles.itemRow}>
+                          <Text style={styles.itemText} numberOfLines={1}>
+                            {it.quantity || 1}× {it.description || "Item"}
+                          </Text>
+                          <Text style={styles.itemAmt}>
+                            {selected.currency}{" "}
+                            {(Number(it.quantity || 1) * Number(it.unitPrice || 0)).toLocaleString()}
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
+                  ) : null}
+                </GlassCard>
+
                 <GlassGroup spacing={8} style={styles.actionRow}>
                   <View style={{ flex: 1 }}>
                     <GlassButton
@@ -378,4 +436,16 @@ const styles = StyleSheet.create({
   shareBtnText: { color: GlassColors.accent, fontSize: 12.5, fontWeight: "800" },
   secondaryBtnText: { color: GlassColors.text, fontSize: 13.5, fontWeight: "700" },
   dangerBtnText: { color: GlassColors.danger, fontSize: 13.5, fontWeight: "700" },
+  summaryBox: { padding: 13, gap: 6 },
+  summaryTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 },
+  itemsWrap: {
+    marginTop: 6,
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: "rgba(255, 255, 255, 0.08)",
+    gap: 5,
+  },
+  itemRow: { flexDirection: "row", justifyContent: "space-between", gap: 8 },
+  itemText: { color: GlassColors.textSecondary, fontSize: 12.5, flex: 1 },
+  itemAmt: { color: GlassColors.text, fontSize: 12.5, fontWeight: "700" },
 });
