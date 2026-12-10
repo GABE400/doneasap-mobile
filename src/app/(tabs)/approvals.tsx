@@ -30,6 +30,7 @@ import {
   Play,
   Mail,
   Phone,
+  UserPlus,
 } from "lucide-react-native";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
@@ -106,7 +107,7 @@ interface AgentRunResult {
 
 export default function ApprovalsScreen() {
   const bottomPad = useLiquidTabBottomPadding();
-  const { isOnline } = useAuth();
+  const { user, isOnline, triggerSync } = useAuth();
   const [tab, setTab] = useState<AiSubTab>("queue");
 
   const [items, setItems] = useState<ApprovalItem[]>([]);
@@ -380,6 +381,31 @@ export default function ApprovalsScreen() {
         },
       },
     ]);
+  };
+
+  const handleConvertProspect = async (p: ProspectItem) => {
+    const res = await apiFetch("/api/clients", {
+      method: "POST",
+      body: JSON.stringify({
+        name: p.company_name,
+        contactName: p.contact_name || "Business Desk",
+        email: p.email || undefined,
+        phone: p.phone || undefined,
+        currency: user?.baseCurrency || "USD",
+        prospectId: p.id,
+        notes: p.website_url ? `Converted from AI Lead (${p.website_url})` : "Converted from AI Lead",
+      }),
+    });
+    if (!res.ok) {
+      Alert.alert("Conversion Failed", res.error || "Could not add prospect to CRM Clients.");
+      return;
+    }
+    await apiFetch(`/api/prospects/${p.id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ status: "converted" }),
+    }).catch(() => {});
+    await Promise.all([loadAll(), triggerSync().catch(() => {})]);
+    Alert.alert("Converted to CRM Client", `${p.company_name} is now in your Clients tab.`);
   };
 
   return (
@@ -786,6 +812,19 @@ export default function ApprovalsScreen() {
                   </Text>
                 </View>
               ) : null}
+              {item.status !== "converted" ? (
+                <Pressable
+                  onPress={() => handleConvertProspect(item)}
+                  style={[styles.miniActionBtn, { alignSelf: "flex-start", marginTop: 4 }]}
+                >
+                  <UserPlus size={12} color={GlassColors.accent} />
+                  <Text style={[styles.miniActionText, { color: GlassColors.accent }]}>
+                    Convert to CRM Client
+                  </Text>
+                </Pressable>
+              ) : (
+                <Text style={styles.resultHint}>✓ Converted to CRM Client</Text>
+              )}
             </GlassCard>
           )}
         />
