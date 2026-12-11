@@ -4,6 +4,11 @@ import { apiFetch, getStoredToken, saveStoredToken } from "./api";
 import { clearLocalUserData, countPendingMutations, getSyncMeta, setSyncMeta } from "./db";
 import { syncWithServer, type SyncRunSummary } from "./sync";
 import { initRevenueCat, logoutRevenueCat } from "./revenuecat";
+import {
+  getPushPreferenceEnabled,
+  registerForPushNotificationsAsync,
+  unregisterPushTokenAsync,
+} from "./notifications";
 
 export interface MobileUser {
   id: string;
@@ -183,6 +188,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               email: me.data.user.email,
               name: me.data.user.name,
             }).catch(() => {});
+            getPushPreferenceEnabled()
+              .then((enabled) => {
+                if (enabled) {
+                  return registerForPushNotificationsAsync({ requestPermission: false });
+                }
+                return undefined;
+              })
+              .catch(() => {});
             await refreshBilling();
             await triggerSync();
           } else if (active && (me.status === 401 || (me.ok && me.data?.user === null))) {
@@ -237,6 +250,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       email: res.data.user.email,
       name: res.data.user.name,
     }).catch(() => {});
+    registerForPushNotificationsAsync({ requestPermission: true }).catch(() => {});
     await refreshBilling();
     await triggerSync();
     return { ok: true };
@@ -264,12 +278,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       email: res.data.user.email,
       name: res.data.user.name,
     }).catch(() => {});
+    registerForPushNotificationsAsync({ requestPermission: true }).catch(() => {});
     await refreshBilling();
     await triggerSync();
     return { ok: true };
   };
 
   const logout = async () => {
+    await unregisterPushTokenAsync().catch(() => {});
     try {
       await apiFetch("/api/auth/logout", { method: "POST" });
     } catch {
@@ -285,6 +301,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const deleteAccount = async (password: string) => {
+    await unregisterPushTokenAsync().catch(() => {});
     const res = await apiFetch<{ success?: boolean; error?: string }>("/api/auth/account", {
       method: "POST",
       body: JSON.stringify({ password, confirmation: "DELETE" }),

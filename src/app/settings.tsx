@@ -13,8 +13,10 @@ import {
 } from "react-native";
 import { useRouter } from "expo-router";
 import {
+  Bell,
   Building2,
   Save,
+  Star,
   X,
   WifiOff,
   CreditCard,
@@ -36,6 +38,17 @@ import {
   GlassPill,
   LiquidScreen,
 } from "@/components/liquid-glass";
+import { RatingModal, StarRow } from "@/components/rating-modal";
+import {
+  getNotificationPermissionState,
+  getPushPreferenceEnabled,
+  getStoredPushToken,
+  registerForPushNotificationsAsync,
+  sendLocalTestNotificationAsync,
+  unregisterPushTokenAsync,
+  type PushPermissionState,
+} from "@/lib/notifications";
+import { getLastSubmittedRating } from "@/lib/reviews";
 
 const CURRENCY_PRESETS = ["USD", "ZMW", "ZAR", "KES", "NGN", "GBP", "EUR"] as const;
 const AI_PROVIDERS = [
@@ -103,6 +116,16 @@ export default function SettingsScreen() {
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
 
+  // Push notifications & ratings
+  const [pushEnabled, setPushEnabled] = useState(false);
+  const [pushPermission, setPushPermission] = useState<PushPermissionState>("undetermined");
+  const [pushToken, setPushToken] = useState<string | null>(null);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [testingPush, setTestingPush] = useState(false);
+  const [ratingModalVisible, setRatingModalVisible] = useState(false);
+  const [selectedStars, setSelectedStars] = useState(5);
+  const [lastSubmittedRating, setLastSubmittedRating] = useState<number | null>(null);
+
   // Workspace fields
   const [companyName, setCompanyName] = useState(user?.organizationName || "");
   const [website, setWebsite] = useState("");
@@ -158,6 +181,74 @@ export default function SettingsScreen() {
   useEffect(() => {
     loadSettings();
   }, [loadSettings]);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const [perm, pref, token, lastReview] = await Promise.all([
+        getNotificationPermissionState(),
+        getPushPreferenceEnabled(),
+        getStoredPushToken(),
+        getLastSubmittedRating(),
+      ]);
+      if (!active) return;
+      setPushPermission(perm);
+      setPushEnabled(perm === "granted" && pref);
+      setPushToken(token);
+      if (lastReview.rating) {
+        setLastSubmittedRating(lastReview.rating);
+        setSelectedStars(lastReview.rating);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleTogglePush = async (nextValue: boolean) => {
+    setPushBusy(true);
+    try {
+      if (nextValue) {
+        const res = await registerForPushNotificationsAsync({ requestPermission: true });
+        setPushPermission(res.permission);
+        setPushEnabled(res.permission === "granted");
+        if (res.token) {
+          setPushToken(res.token);
+        }
+        if (!res.ok && res.message) {
+          Alert.alert(
+            res.permission === "granted" ? "Push Setup Note" : "Notifications Disabled",
+            res.message
+          );
+        } else if (res.ok && res.reason === "backend_error" && res.message) {
+          Alert.alert("Push Token Ready", res.message);
+        }
+      } else {
+        await unregisterPushTokenAsync({ disablePreference: true });
+        setPushEnabled(false);
+        setPushToken(null);
+      }
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleSendTestPush = async () => {
+    setTestingPush(true);
+    try {
+      const res = await sendLocalTestNotificationAsync();
+      if (!res.ok) {
+        Alert.alert("Notification Error", res.error || "Could not send test notification.");
+      }
+    } finally {
+      setTestingPush(false);
+    }
+  };
+
+  const handleOpenRatingWithStars = (stars: number) => {
+    setSelectedStars(stars);
+    setRatingModalVisible(true);
+  };
 
   const handleSaveProfile = async () => {
     if (!isOnline) {
@@ -561,6 +652,96 @@ export default function SettingsScreen() {
                   )}
                 </GlassButton>
               </GlassCard>
+
+              {/* Push Notifications Card */}
+              <GlassCard style={styles.card}>
+                <View style={styles.cardHeader}>
+                  <View style={styles.iconOrb}>
+                    <Bell size={15} color={GlassColors.accent} />
+                  </View>
+                  <Text style={styles.cardTitle}>Push Notifications</Text>
+                </View>
+
+                <View style={styles.switchRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.switchTitle}>Enable Push Alerts</Text>
+                    <Text style={styles.switchSub}>
+                      Get real-time alerts for approvals, POS sales, and paid invoices
+                    </Text>
+                  </View>
+                  <Switch
+                    value={pushEnabled}
+                    onValueChange={handleTogglePush}
+                    disabled={pushBusy || Platform.OS === "web"}
+                    trackColor={{ false: "rgba(255,255,255,0.14)", true: GlassColors.accent }}
+                    thumbColor={pushEnabled ? GlassColors.accentDark : "#E5E7EB"}
+                  />
+                </View>
+
+                <Text style={styles.switchSub}>
+                  Status:{" "}
+                  {Platform.OS === "web"
+                    ? "Available on iOS & Android builds"
+                    : pushEnabled
+                      ? pushToken
+                        ? "Active · Device registered"
+                        : "Permission granted (link EAS projectId for remote push)"
+                      : pushPermission === "denied"
+                        ? "Denied in OS settings"
+                        : "Off"}
+                </Text>
+
+                {Platform.OS !== "web" ? (
+                  <GlassButton
+                    variant="secondary"
+                    onPress={handleSendTestPush}
+                    disabled={testingPush}
+                    style={{ marginTop: 4 }}
+                  >
+                    {testingPush ? (
+                      <ActivityIndicator color={GlassColors.text} />
+                    ) : (
+                      <>
+                        <Bell size={14} color={GlassColors.text} />
+                        <Text style={styles.secondaryBtnText}>Send Test Notification</Text>
+                      </>
+                    )}
+                  </GlassButton>
+                ) : null}
+              </GlassCard>
+
+              {/* Star Rating & Testimonials Card */}
+              <GlassCard style={styles.card}>
+                <View style={styles.cardHeader}>
+                  <View style={styles.iconOrb}>
+                    <Star size={15} color={GlassColors.accent} fill={GlassColors.accent} />
+                  </View>
+                  <Text style={styles.cardTitle}>Rate DoneAsap</Text>
+                </View>
+                <Text style={styles.switchSub}>
+                  {lastSubmittedRating
+                    ? `You rated DoneAsap ${lastSubmittedRating}/5 stars. Tap a star to update your testimonial.`
+                    : "Tap a star to leave a rating & testimonial synced with DoneAsap Web."}
+                </Text>
+
+                <View style={{ paddingVertical: 6 }}>
+                  <StarRow
+                    rating={lastSubmittedRating ?? 0}
+                    onSelect={handleOpenRatingWithStars}
+                    size={28}
+                  />
+                </View>
+
+                <GlassButton
+                  variant="secondary"
+                  onPress={() => handleOpenRatingWithStars(lastSubmittedRating ?? 5)}
+                >
+                  <Star size={14} color={GlassColors.accent} />
+                  <Text style={styles.secondaryBtnText}>
+                    {lastSubmittedRating ? "Update Rating & Testimonial" : "Write a Testimonial"}
+                  </Text>
+                </GlassButton>
+              </GlassCard>
             </>
           ) : section === "workspace" ? (
             <>
@@ -772,6 +953,17 @@ export default function SettingsScreen() {
           </GlassButton>
         </ScrollView>
       </KeyboardAvoidingView>
+
+      <RatingModal
+        visible={ratingModalVisible}
+        initialRating={selectedStars}
+        authorName={fullName || user?.name || ""}
+        roleTitle={jobTitle}
+        companyName={companyName || user?.organizationName || ""}
+        isOnline={isOnline}
+        onClose={() => setRatingModalVisible(false)}
+        onSubmitted={(stars) => setLastSubmittedRating(stars)}
+      />
     </LiquidScreen>
   );
 }
