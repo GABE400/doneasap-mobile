@@ -9,6 +9,7 @@ import {
   registerForPushNotificationsAsync,
   unregisterPushTokenAsync,
 } from "./notifications";
+import { clearMemoryPayrollUnlockToken } from "@/hooks/use-payroll";
 
 export interface MobileUser {
   id: string;
@@ -292,6 +293,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Ignore offline logout error
     }
     await logoutRevenueCat().catch(() => {});
+    clearMemoryPayrollUnlockToken();
     await saveStoredToken(null);
     await clearLocalUserData();
     setUser(null);
@@ -310,6 +312,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return { ok: false, error: res.error || "Could not delete account." };
     }
     await logoutRevenueCat().catch(() => {});
+    clearMemoryPayrollUnlockToken();
     await saveStoredToken(null);
     await clearLocalUserData();
     setUser(null);

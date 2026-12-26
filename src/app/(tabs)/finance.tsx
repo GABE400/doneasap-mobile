@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -14,6 +14,7 @@ import {
   Text,
   View,
 } from "react-native";
+import { useLocalSearchParams } from "expo-router";
 import {
   Plus,
   X,
@@ -31,6 +32,9 @@ import {
   ArrowRightLeft,
   Bell,
   Mail,
+  Target,
+  Lock,
+  PieChart,
 } from "lucide-react-native";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
@@ -40,11 +44,23 @@ import {
   listLocalExpenses,
   listLocalInvoices,
   listLocalQuotes,
+  listLocalReceipts,
   type LocalClient,
   type LocalExpense,
   type LocalInvoice,
   type LocalQuote,
+  type LocalReceipt,
 } from "@/lib/db";
+import { useExpenseCategories } from "@/lib/expense-categories";
+import {
+  formatCategoryLabel,
+  formatMoney,
+  slugifyCategory,
+} from "@/lib/finance-types";
+import type { MetricInvoice, MetricReceipt } from "@/lib/finance-metrics";
+import { SpendBreakdownCard } from "@/components/finance/spend-breakdown-card";
+import { AnnualTargetPanel } from "@/components/finance/annual-target-panel";
+import { EmployeePayrollVault } from "@/components/finance/employee-payroll-vault";
 import {
   enqueueOfflineExpenseCreate,
   enqueueOfflineInvoiceCreate,
@@ -69,6 +85,7 @@ import {
 } from "@/components/liquid-glass";
 
 type SubTab = "invoices" | "quotes" | "expenses" | "contracts";
+type ExpenseSection = "spend" | "targets" | "payroll";
 
 interface RemoteContract {
   id: string;
@@ -85,21 +102,71 @@ interface RemoteContract {
 
 export default function FinanceScreen() {
   const bottomPad = useLiquidTabBottomPadding();
+  const params = useLocalSearchParams<{ tab?: string; section?: string }>();
   const { user, isOnline, syncVersion, triggerSync, refreshLocalCounters } = useAuth();
-  const [activeTab, setActiveTab] = useState<SubTab>("invoices");
+  const [activeTab, setActiveTab] = useState<SubTab>(() =>
+    params.tab === "invoices" ||
+    params.tab === "quotes" ||
+    params.tab === "expenses" ||
+    params.tab === "contracts"
+      ? params.tab
+      : "invoices"
+  );
+  const [expenseSection, setExpenseSection] = useState<ExpenseSection>(() =>
+    params.section === "spend" ||
+    params.section === "targets" ||
+    params.section === "payroll"
+      ? params.section
+      : "spend"
+  );
+  const routeParamKey = `${params.tab || ""}:${params.section || ""}`;
+  const [lastRouteParamKey, setLastRouteParamKey] = useState(routeParamKey);
+  if (routeParamKey !== lastRouteParamKey) {
+    setLastRouteParamKey(routeParamKey);
+    if (
+      params.tab === "invoices" ||
+      params.tab === "quotes" ||
+      params.tab === "expenses" ||
+      params.tab === "contracts"
+    ) {
+      setActiveTab(params.tab);
+    }
+    if (
+      params.section === "spend" ||
+      params.section === "targets" ||
+      params.section === "payroll"
+    ) {
+      setExpenseSection(params.section);
+    }
+  }
   const [invoices, setInvoices] = useState<LocalInvoice[]>([]);
   const [quotes, setQuotes] = useState<LocalQuote[]>([]);
   const [expenses, setExpenses] = useState<LocalExpense[]>([]);
+  const [receipts, setReceipts] = useState<LocalReceipt[]>([]);
+  const [remoteInvoices, setRemoteInvoices] = useState<MetricInvoice[] | null>(null);
+  const [remoteReceipts, setRemoteReceipts] = useState<MetricReceipt[] | null>(null);
   const [clients, setClients] = useState<LocalClient[]>([]);
   const [contracts, setContracts] = useState<RemoteContract[]>([]);
   const [loadingContracts, setLoadingContracts] = useState(false);
+
+  // Spend Breakdown category filter & synced category manager
+  const {
+    categories: expenseCategories,
+    hiddenCount: hiddenCategoryCount,
+    addCategory: addExpenseCategory,
+    deleteCategory: deleteExpenseCategory,
+    restoreDefaultCategories,
+  } = useExpenseCategories(expenses);
+  const [selectedExpenseCategory, setSelectedExpenseCategory] = useState<string | null>(null);
+  const [inlineCategoryDraft, setInlineCategoryDraft] = useState("");
+  const [showInlineCategoryAdd, setShowInlineCategoryAdd] = useState(false);
 
   // Create Modal
   const [modalOpen, setModalOpen] = useState(false);
   const [partyName, setPartyName] = useState("");
   const [email, setEmail] = useState("");
   const [amount, setAmount] = useState("");
-  const [category, setCategory] = useState("Operations");
+  const [category, setCategory] = useState("operations");
   const [notes, setNotes] = useState("");
 
   // Invoice Detail / Edit / Payment / Download Modal
@@ -128,21 +195,61 @@ export default function FinanceScreen() {
 
   const [downloadingPdf, setDownloadingPdf] = useState(false);
 
+  const activeCategoryId = useMemo(() => {
+    const slug = slugifyCategory(category || "operations");
+    if (expenseCategories.some((c) => c.id === slug)) return slug;
+    return expenseCategories[0]?.id || "operations";
+  }, [category, expenseCategories]);
+
   useEffect(() => {
     Promise.all([
-      listLocalInvoices(),
-      listLocalQuotes(),
-      listLocalExpenses(),
+      listLocalInvoices(5000),
+      listLocalQuotes(5000),
+      listLocalExpenses(5000),
+      listLocalReceipts(5000),
       listLocalClients(),
     ])
-      .then(([inv, qt, exp, cli]) => {
+      .then(([inv, qt, exp, rcp, cli]) => {
         setInvoices(inv);
         setQuotes(qt);
         setExpenses(exp);
+        setReceipts(rcp);
         setClients(cli);
       })
       .catch(() => {});
   }, [syncVersion]);
+
+  useEffect(() => {
+    if (!isOnline || activeTab !== "expenses") return;
+    let active = true;
+    Promise.all([
+      apiFetch<{ invoices?: MetricInvoice[] }>("/api/invoices"),
+      apiFetch<{ receipts?: MetricReceipt[] }>("/api/receipts"),
+    ])
+      .then(([invRes, rcpRes]) => {
+        if (!active) return;
+        if (invRes.ok && Array.isArray(invRes.data?.invoices)) {
+          setRemoteInvoices(invRes.data.invoices);
+        }
+        if (rcpRes.ok && Array.isArray(rcpRes.data?.receipts)) {
+          setRemoteReceipts(rcpRes.data.receipts);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [activeTab, isOnline, syncVersion]);
+
+  const filteredExpenses = useMemo(() => {
+    if (!selectedExpenseCategory) return expenses;
+    return expenses.filter(
+      (e) => slugifyCategory(e.category || "operations") === selectedExpenseCategory
+    );
+  }, [expenses, selectedExpenseCategory]);
+
+  const metricInvoices: MetricInvoice[] = remoteInvoices ?? invoices;
+  const metricReceipts: MetricReceipt[] = remoteReceipts ?? receipts;
 
   const loadContracts = useCallback(async () => {
     if (!isOnline) return;
@@ -158,10 +265,19 @@ export default function FinanceScreen() {
   }, [isOnline]);
 
   useEffect(() => {
-    if (activeTab === "contracts" && isOnline) {
-      loadContracts();
-    }
-  }, [activeTab, isOnline, loadContracts]);
+    if (activeTab !== "contracts" || !isOnline) return;
+    let active = true;
+    apiFetch<{ contracts?: RemoteContract[] }>("/api/contracts")
+      .then((res) => {
+        if (active && res.ok && Array.isArray(res.data?.contracts)) {
+          setContracts(res.data.contracts);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [activeTab, isOnline]);
 
   const currency = user?.baseCurrency || "USD";
 
@@ -191,7 +307,7 @@ export default function FinanceScreen() {
     } else {
       await enqueueOfflineExpenseCreate({
         vendor: partyName.trim(),
-        category: category.trim() || "Operations",
+        category: activeCategoryId,
         amount: numAmt,
         currency,
         notes: notes.trim() || undefined,
@@ -648,7 +764,8 @@ export default function FinanceScreen() {
               Invoices, Quotes, Expenses &amp; Contracts
             </Text>
           </View>
-          {activeTab !== "contracts" ? (
+          {activeTab !== "contracts" &&
+          !(activeTab === "expenses" && expenseSection !== "spend") ? (
             <GlassPill variant="accent" onPress={() => setModalOpen(true)} style={styles.addPill}>
               <Plus size={15} color={GlassColors.accent} />
               <Text style={styles.addBtnText}>New</Text>
@@ -771,39 +888,128 @@ export default function FinanceScreen() {
           )}
         />
       ) : activeTab === "expenses" ? (
-        <FlatList
-          data={expenses}
-          keyExtractor={(item) => item.id}
-          contentContainerStyle={[styles.list, { paddingBottom: bottomPad }]}
-          showsVerticalScrollIndicator={false}
-          ListEmptyComponent={
-            <GlassCard variant="clear" radius={20} style={styles.emptyBox}>
-              <Text style={styles.emptyText}>No expenses logged yet. Tap New to log an expense.</Text>
-            </GlassCard>
-          }
-          renderItem={({ item }) => (
-            <GlassCard radius={20} style={styles.card}>
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={styles.cardTitle} numberOfLines={1}>
-                  {item.vendor}
-                </Text>
-                <Text style={styles.cardSub} numberOfLines={1}>
-                  {item.category || "Operations"} · {item.date || "Recent"}
-                </Text>
-              </View>
-              <Text style={[styles.amount, { color: GlassColors.danger }]}>
-                -{item.currency} {Number(item.amount || 0).toLocaleString()}
-              </Text>
-              <Pressable
-                onPress={() => handleDeleteExpense(item)}
-                hitSlop={10}
-                style={styles.trashIconBtn}
-              >
-                <Trash2 size={15} color={GlassColors.danger} />
-              </Pressable>
-            </GlassCard>
+        <View style={{ flex: 1 }}>
+          {/* Secondary Switcher: Spend | Targets & Tax | Payroll */}
+          <View style={styles.subSegmentWrap}>
+            {(
+              [
+                { id: "spend", label: "Spend", Icon: PieChart },
+                { id: "targets", label: "Targets & Tax", Icon: Target },
+                { id: "payroll", label: "Payroll", Icon: Lock },
+              ] as const
+            ).map(({ id, label, Icon }) => {
+              const active = expenseSection === id;
+              return (
+                <Pressable
+                  key={id}
+                  onPress={() => setExpenseSection(id)}
+                  style={[styles.subSegmentPill, active && styles.subSegmentPillActive]}
+                >
+                  <Icon
+                    size={12}
+                    color={active ? GlassColors.accent : GlassColors.textSecondary}
+                  />
+                  <Text
+                    style={[styles.subSegmentText, active && styles.subSegmentTextActive]}
+                    numberOfLines={1}
+                  >
+                    {label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          {expenseSection === "spend" ? (
+            <FlatList
+              data={filteredExpenses}
+              keyExtractor={(item) => item.id}
+              contentContainerStyle={[styles.list, { paddingBottom: bottomPad }]}
+              showsVerticalScrollIndicator={false}
+              ListHeaderComponent={
+                <SpendBreakdownCard
+                  expenses={expenses}
+                  categories={expenseCategories}
+                  hiddenCount={hiddenCategoryCount}
+                  baseCurrency={currency}
+                  selectedCategoryId={selectedExpenseCategory}
+                  onSelectCategory={setSelectedExpenseCategory}
+                  onAddCategory={addExpenseCategory}
+                  onDeleteCategory={deleteExpenseCategory}
+                  onRestoreDefaults={restoreDefaultCategories}
+                />
+              }
+              ListEmptyComponent={
+                <GlassCard variant="clear" radius={20} style={styles.emptyBox}>
+                  <Text style={styles.emptyText}>
+                    {selectedExpenseCategory
+                      ? `No expenses logged under ${formatCategoryLabel(selectedExpenseCategory)} yet.`
+                      : "No expenses logged yet. Tap New to log an expense."}
+                  </Text>
+                </GlassCard>
+              }
+              renderItem={({ item }) => (
+                <GlassCard radius={20} style={styles.card}>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.cardTitle} numberOfLines={1}>
+                      {item.vendor}
+                    </Text>
+                    <Text style={styles.cardSub} numberOfLines={1}>
+                      {formatCategoryLabel(item.category || "operations")} · {item.date || "Recent"}
+                    </Text>
+                  </View>
+                  <Text style={[styles.amount, { color: GlassColors.danger }]}>
+                    -{formatMoney(Number(item.amount || 0), item.currency)}
+                  </Text>
+                  <Pressable
+                    onPress={() => handleDeleteExpense(item)}
+                    hitSlop={10}
+                    style={styles.trashIconBtn}
+                  >
+                    <Trash2 size={15} color={GlassColors.danger} />
+                  </Pressable>
+                </GlassCard>
+              )}
+            />
+          ) : expenseSection === "targets" ? (
+            <ScrollView
+              contentContainerStyle={[styles.list, { paddingBottom: bottomPad }]}
+              showsVerticalScrollIndicator={false}
+            >
+              <AnnualTargetPanel
+                invoices={metricInvoices}
+                receipts={metricReceipts}
+                expenses={expenses}
+                baseCurrency={currency}
+                isOnline={isOnline}
+              />
+            </ScrollView>
+          ) : (
+            <ScrollView
+              contentContainerStyle={[styles.list, { paddingBottom: bottomPad }]}
+              showsVerticalScrollIndicator={false}
+            >
+              <EmployeePayrollVault
+                baseCurrency={currency}
+                isOnline={isOnline}
+                userId={user?.id}
+                onLogPayrollExpense={async (payrollAmount, employeeCount, payrollCurrency, note) => {
+                  await enqueueOfflineExpenseCreate({
+                    vendor: `Monthly Employee Payroll (${employeeCount} staff)`,
+                    category: "payroll",
+                    amount: payrollAmount,
+                    currency: payrollCurrency,
+                    notes: note,
+                  });
+                  await refreshLocalCounters();
+                  if (isOnline) {
+                    await triggerSync().catch(() => {});
+                  }
+                }}
+              />
+            </ScrollView>
           )}
-        />
+        </View>
       ) : !isOnline ? (
         <GlassCard variant="warning" style={styles.offlineBox}>
           <WifiOff size={22} color={GlassColors.warning} />
@@ -954,11 +1160,68 @@ export default function FinanceScreen() {
                   autoCapitalize="none"
                 />
               ) : (
-                <GlassInput
-                  value={category}
-                  onChangeText={setCategory}
-                  placeholder="Category (e.g. Fuel, Hosting, Rent)"
-                />
+                <View style={{ gap: 8 }}>
+                  <View style={styles.catPickerHeader}>
+                    <Text style={styles.sectionLabel}>EXPENSE CATEGORY</Text>
+                    <Pressable
+                      onPress={() => setShowInlineCategoryAdd((v) => !v)}
+                      hitSlop={8}
+                    >
+                      <Text style={styles.inlineAddCatLink}>
+                        {showInlineCategoryAdd ? "Cancel" : "+ New Category"}
+                      </Text>
+                    </Pressable>
+                  </View>
+
+                  {showInlineCategoryAdd ? (
+                    <View style={styles.inlineCatAddRow}>
+                      <GlassInput
+                        value={inlineCategoryDraft}
+                        onChangeText={setInlineCategoryDraft}
+                        placeholder="Category name (e.g. Fuel)"
+                        style={{ flex: 1, paddingVertical: 10 }}
+                      />
+                      <GlassButton
+                        onPress={async () => {
+                          const created = await addExpenseCategory(inlineCategoryDraft);
+                          if (created) {
+                            setCategory(created.id);
+                            setInlineCategoryDraft("");
+                            setShowInlineCategoryAdd(false);
+                          }
+                        }}
+                        style={{ paddingVertical: 10, paddingHorizontal: 14 }}
+                      >
+                        <Text style={styles.saveBtnText}>Add</Text>
+                      </GlassButton>
+                    </View>
+                  ) : null}
+
+                  <View style={styles.statusChipsWrap}>
+                    {expenseCategories.map((cat) => {
+                      const active = activeCategoryId === cat.id;
+                      return (
+                        <Pressable
+                          key={cat.id}
+                          onPress={() => setCategory(cat.id)}
+                          style={[
+                            styles.clientChip,
+                            active && styles.clientChipActive,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.clientChipText,
+                              active && styles.clientChipTextActive,
+                            ]}
+                          >
+                            {cat.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
               )}
               <GlassInput
                 value={amount}
@@ -1564,4 +1827,51 @@ const styles = StyleSheet.create({
   balanceMeta: { color: GlassColors.textSecondary, fontSize: 12, fontWeight: "600" },
   balancePaid: { color: GlassColors.success, fontSize: 12, fontWeight: "700" },
   balanceDue: { color: GlassColors.accent, fontSize: 13.5, fontWeight: "800" },
+  subSegmentWrap: {
+    flexDirection: "row",
+    gap: 8,
+    paddingHorizontal: 16,
+    marginBottom: 10,
+  },
+  subSegmentPill: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 5,
+    paddingVertical: 8,
+    paddingHorizontal: 8,
+    borderRadius: 999,
+    backgroundColor: "rgba(255, 255, 255, 0.05)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.11)",
+  },
+  subSegmentPillActive: {
+    backgroundColor: "rgba(250, 204, 21, 0.14)",
+    borderColor: "rgba(250, 204, 21, 0.4)",
+  },
+  subSegmentText: {
+    color: GlassColors.textSecondary,
+    fontSize: 11.5,
+    fontWeight: "700",
+  },
+  subSegmentTextActive: {
+    color: GlassColors.accent,
+    fontWeight: "800",
+  },
+  catPickerHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  inlineAddCatLink: {
+    color: GlassColors.accent,
+    fontSize: 11.5,
+    fontWeight: "700",
+  },
+  inlineCatAddRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
 });

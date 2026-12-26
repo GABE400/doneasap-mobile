@@ -27,13 +27,20 @@ import {
   FolderKanban,
 } from "lucide-react-native";
 import { useRouter } from "expo-router";
+import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import {
   listLocalClients,
+  listLocalExpenses,
+  listLocalInvoices,
   listLocalProducts,
   listLocalReceipts,
+  type LocalExpense,
+  type LocalInvoice,
   type LocalReceipt,
 } from "@/lib/db";
+import type { MetricInvoice, MetricReceipt } from "@/lib/finance-metrics";
+import { OverviewTargetCard } from "@/components/finance/overview-target-card";
 import { downloadRemotePdf, viewRemoteDocument } from "@/lib/documents";
 import {
   GlassCard,
@@ -55,29 +62,60 @@ export default function DashboardScreen() {
   const [lowStockCount, setLowStockCount] = useState(0);
   const [totalSales, setTotalSales] = useState(0);
   const [recentReceipts, setRecentReceipts] = useState<LocalReceipt[]>([]);
+  const [allInvoices, setAllInvoices] = useState<MetricInvoice[]>([]);
+  const [allReceipts, setAllReceipts] = useState<MetricReceipt[]>([]);
+  const [allExpenses, setAllExpenses] = useState<LocalExpense[]>([]);
 
   useEffect(() => {
     let active = true;
     (async () => {
-      const [clients, products, receipts] = await Promise.all([
+      const [clients, products, receipts, invoices, expenses] = await Promise.all([
         listLocalClients(),
         listLocalProducts(),
-        listLocalReceipts(10),
+        listLocalReceipts(5000),
+        listLocalInvoices(5000),
+        listLocalExpenses(5000),
       ]);
       if (!active) return;
+      const topTen = receipts.slice(0, 10);
       setClientCount(clients.length);
       setProductCount(products.length);
       setLowStockCount(
         products.filter((p) => p.track_inventory === 1 && p.stock_quantity <= p.low_stock_threshold)
           .length
       );
-      setTotalSales(receipts.reduce((sum, r) => sum + Number(r.amount || 0), 0));
-      setRecentReceipts(receipts);
+      setTotalSales(topTen.reduce((sum, r) => sum + Number(r.amount || 0), 0));
+      setRecentReceipts(topTen);
+      setAllInvoices(invoices as LocalInvoice[]);
+      setAllReceipts(receipts);
+      setAllExpenses(expenses);
     })();
     return () => {
       active = false;
     };
   }, [syncVersion]);
+
+  useEffect(() => {
+    if (!isOnline) return;
+    let active = true;
+    Promise.all([
+      apiFetch<{ invoices?: MetricInvoice[] }>("/api/invoices"),
+      apiFetch<{ receipts?: MetricReceipt[] }>("/api/receipts"),
+    ])
+      .then(([invRes, rcpRes]) => {
+        if (!active) return;
+        if (invRes.ok && Array.isArray(invRes.data?.invoices)) {
+          setAllInvoices(invRes.data.invoices);
+        }
+        if (rcpRes.ok && Array.isArray(rcpRes.data?.receipts)) {
+          setAllReceipts(rcpRes.data.receipts);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isOnline, syncVersion]);
 
   const currency = user?.baseCurrency || "USD";
 
@@ -292,6 +330,21 @@ export default function DashboardScreen() {
             </GlassCard>
           </View>
         </View>
+
+        {/* Annual Revenue Target Card */}
+        <OverviewTargetCard
+          invoices={allInvoices}
+          receipts={allReceipts}
+          expenses={allExpenses}
+          baseCurrency={currency}
+          isOnline={isOnline}
+          onPressManage={() =>
+            router.push({
+              pathname: "/(tabs)/finance",
+              params: { tab: "expenses", section: "targets" },
+            })
+          }
+        />
 
         {/* Workspace Tools Quick Actions */}
         <GlassSectionHeader title="Workspace Tools" />

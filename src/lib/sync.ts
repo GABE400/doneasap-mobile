@@ -5,6 +5,7 @@ import {
   setSyncMeta,
   type PendingMutationRow,
 } from "./db";
+import { slugifyCategory } from "./finance-types";
 
 function generateUuid(): string {
   return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
@@ -197,13 +198,15 @@ export async function enqueueOfflineExpenseCreate(input: {
   const now = new Date().toISOString();
   const today = now.slice(0, 10);
 
+  const normalizedCategory = slugifyCategory(input.category || "operations");
+
   await db.runAsync(
     `INSERT INTO expenses (id, vendor, category, amount, currency, date, notes, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       tempId,
       input.vendor.trim(),
-      input.category?.trim() || "Operations",
+      normalizedCategory,
       Number(input.amount || 0),
       input.currency.toUpperCase(),
       today,
@@ -219,7 +222,7 @@ export async function enqueueOfflineExpenseCreate(input: {
       mutationId,
       JSON.stringify({
         vendor: input.vendor.trim(),
-        category: input.category?.trim() || "Operations",
+        category: normalizedCategory,
         amount: Number(input.amount || 0),
         currency: input.currency.toUpperCase(),
         date: today,
@@ -631,7 +634,7 @@ export async function syncWithServer(): Promise<SyncRunSummary> {
       [
         String(exp.id),
         String(exp.vendor || "Vendor"),
-        exp.category ?? "Operations",
+        slugifyCategory(exp.category || "operations"),
         Number(exp.amount ?? 0),
         String(exp.currency || "USD"),
         exp.date ?? null,
