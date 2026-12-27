@@ -33,10 +33,14 @@ export interface LocalReceipt {
   id: string;
   receipt_number: string;
   client_name: string;
+  client_id?: string | null;
+  invoice_id?: string | null;
   amount: number;
   currency: string;
   rail: string | null;
   status: string | null;
+  sale_channel?: "crm" | "pos" | null;
+  notes?: string | null;
   items_json: string | null;
   created_at: string;
 }
@@ -135,10 +139,14 @@ export function getLocalDb(): Promise<SQLite.SQLiteDatabase> {
           id TEXT PRIMARY KEY NOT NULL,
           receipt_number TEXT NOT NULL,
           client_name TEXT NOT NULL,
+          client_id TEXT,
+          invoice_id TEXT,
           amount REAL NOT NULL DEFAULT 0,
           currency TEXT NOT NULL DEFAULT 'USD',
           rail TEXT,
           status TEXT,
+          sale_channel TEXT,
+          notes TEXT,
           items_json TEXT,
           created_at TEXT NOT NULL
         );
@@ -190,6 +198,11 @@ export function getLocalDb(): Promise<SQLite.SQLiteDatabase> {
           last_error TEXT
         );
       `);
+      // Safe idempotent migrations for existing installs
+      await db.execAsync(`ALTER TABLE receipts ADD COLUMN sale_channel TEXT;`).catch(() => {});
+      await db.execAsync(`ALTER TABLE receipts ADD COLUMN client_id TEXT;`).catch(() => {});
+      await db.execAsync(`ALTER TABLE receipts ADD COLUMN invoice_id TEXT;`).catch(() => {});
+      await db.execAsync(`ALTER TABLE receipts ADD COLUMN notes TEXT;`).catch(() => {});
       return db;
     })();
   }

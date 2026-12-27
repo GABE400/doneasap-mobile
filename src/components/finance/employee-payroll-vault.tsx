@@ -38,9 +38,12 @@ import {
   computeSalaryTaxesForAmount,
   convertCurrencyAmount,
   formatMoney,
+  getFundingSourceLabel,
+  normalizePayrollFundingSource,
   parseExpenseAmount,
   type CustomPayrollTaxRule,
   type OffAppPayrollEntry,
+  type PayrollFundingSource,
   type PayrollTaxMode,
   type PayrollTeamMember,
 } from "@/lib/finance-types";
@@ -107,6 +110,8 @@ export function EmployeePayrollVault({
   const [memberSalary, setMemberSalary] = useState("");
   const [memberCurrency, setMemberCurrency] = useState(displayCurrency);
   const [memberActive, setMemberActive] = useState(true);
+  const [memberFundingSource, setMemberFundingSource] =
+    useState<PayrollFundingSource>("both");
   const [memberNotes, setMemberNotes] = useState("");
   const [savingMember, setSavingMember] = useState(false);
 
@@ -118,6 +123,8 @@ export function EmployeePayrollVault({
   const [offAppSalary, setOffAppSalary] = useState("");
   const [offAppCurrency, setOffAppCurrency] = useState(displayCurrency);
   const [offAppActive, setOffAppActive] = useState(true);
+  const [offAppFundingSource, setOffAppFundingSource] =
+    useState<PayrollFundingSource>("both");
   const [offAppNotes, setOffAppNotes] = useState("");
   const [savingOffApp, setSavingOffApp] = useState(false);
 
@@ -149,12 +156,35 @@ export function EmployeePayrollVault({
       emprTax += convertCurrencyAmount(Number(amt) || 0, curr, displayCurrency);
     }
 
+    const sumBucket = (b?: {
+      count: number;
+      grossByCurrency: Record<string, number>;
+      employerTaxByCurrency: Record<string, number>;
+    }) => {
+      let cost = 0;
+      for (const [curr, amt] of Object.entries(b?.grossByCurrency || {})) {
+        cost += convertCurrencyAmount(Number(amt) || 0, curr, displayCurrency);
+      }
+      for (const [curr, amt] of Object.entries(b?.employerTaxByCurrency || {})) {
+        cost += convertCurrencyAmount(Number(amt) || 0, curr, displayCurrency);
+      }
+      return { count: b?.count || 0, cost };
+    };
+
+    const bySource = summary.byFundingSource;
+    const crmChannel = sumBucket(bySource?.crm);
+    const posChannel = sumBucket(bySource?.pos);
+    const bothChannel = sumBucket(bySource?.both);
+
     return {
       gross,
       empTax,
       emprTax,
       netTakeHome: Math.max(0, gross - empTax),
       totalCompanyCost: gross + emprTax,
+      crmChannel,
+      posChannel,
+      bothChannel,
     };
   }, [displayCurrency, summary]);
 
@@ -196,6 +226,7 @@ export function EmployeePayrollVault({
     setMemberSalary(member.monthlySalary > 0 ? String(member.monthlySalary) : "");
     setMemberCurrency((member.currency || displayCurrency).toUpperCase());
     setMemberActive(member.isActive !== false);
+    setMemberFundingSource(normalizePayrollFundingSource(member.fundingSource));
     setMemberNotes(member.notes || "");
   };
 
@@ -213,6 +244,7 @@ export function EmployeePayrollVault({
         monthlySalary: salary,
         currency: memberCurrency,
         isActive: memberActive,
+        fundingSource: memberFundingSource,
         notes: memberNotes.trim() || null,
       });
       setEditingMember(null);
@@ -233,6 +265,7 @@ export function EmployeePayrollVault({
     setOffAppSalary(entry && entry.monthlySalary > 0 ? String(entry.monthlySalary) : "");
     setOffAppCurrency((entry?.currency || displayCurrency).toUpperCase());
     setOffAppActive(entry ? entry.isActive !== false : true);
+    setOffAppFundingSource(normalizePayrollFundingSource(entry?.fundingSource));
     setOffAppNotes(entry?.notes || "");
     setOffAppModalOpen(true);
   };
@@ -256,6 +289,7 @@ export function EmployeePayrollVault({
         monthlySalary: salary,
         currency: offAppCurrency,
         isActive: offAppActive,
+        fundingSource: offAppFundingSource,
         notes: offAppNotes.trim() || null,
       });
       setOffAppModalOpen(false);
@@ -620,6 +654,38 @@ export function EmployeePayrollVault({
         </GlassCard>
       </View>
 
+      {/* Per-Channel Payroll Funding Split (CRM vs POS Walk-in vs Both) */}
+      {(totals.crmChannel.cost > 0 ||
+        totals.posChannel.cost > 0 ||
+        totals.bothChannel.cost > 0) ? (
+        <View style={styles.kpiRow}>
+          <GlassCard radius={16} style={[styles.kpiCard, { padding: 11 }]}>
+            <Text style={[styles.kpiLabel, { color: GlassColors.sky }]}>
+              CRM ({totals.crmChannel.count})
+            </Text>
+            <Text style={styles.kpiMeta} numberOfLines={1}>
+              {formatMoney(totals.crmChannel.cost, displayCurrency, { compact: true })}/mo
+            </Text>
+          </GlassCard>
+          <GlassCard radius={16} style={[styles.kpiCard, { padding: 11 }]}>
+            <Text style={[styles.kpiLabel, { color: GlassColors.accent }]}>
+              POS ({totals.posChannel.count})
+            </Text>
+            <Text style={styles.kpiMeta} numberOfLines={1}>
+              {formatMoney(totals.posChannel.cost, displayCurrency, { compact: true })}/mo
+            </Text>
+          </GlassCard>
+          <GlassCard radius={16} style={[styles.kpiCard, { padding: 11 }]}>
+            <Text style={[styles.kpiLabel, { color: GlassColors.violet }]}>
+              BOTH ({totals.bothChannel.count})
+            </Text>
+            <Text style={styles.kpiMeta} numberOfLines={1}>
+              {formatMoney(totals.bothChannel.cost, displayCurrency, { compact: true })}/mo
+            </Text>
+          </GlassCard>
+        </View>
+      ) : null}
+
       <View style={styles.kpiRow}>
         <GlassCard radius={18} style={styles.kpiCard}>
           <Text style={styles.kpiLabel}>NET TAKE-HOME</Text>
@@ -704,7 +770,10 @@ export function EmployeePayrollVault({
                       {member.name}
                     </Text>
                     <Text style={styles.personSub} numberOfLines={1}>
-                      {member.jobTitle || member.roleLabel}
+                      {member.jobTitle || member.roleLabel} ·{" "}
+                      {getFundingSourceLabel(
+                        normalizePayrollFundingSource(member.fundingSource)
+                      )}
                       {!member.isActive ? " · Paused" : ""}
                     </Text>
                     {member.monthlySalary > 0 && taxRules.some((r) => r.enabled) ? (
@@ -774,7 +843,10 @@ export function EmployeePayrollVault({
                       {entry.name}
                     </Text>
                     <Text style={styles.personSub} numberOfLines={1}>
-                      {entry.role}
+                      {entry.role} ·{" "}
+                      {getFundingSourceLabel(
+                        normalizePayrollFundingSource(entry.fundingSource)
+                      )}
                       {!entry.isActive ? " · Paused" : ""}
                     </Text>
                     {taxRules.some((r) => r.enabled) ? (
@@ -885,6 +957,35 @@ export function EmployeePayrollVault({
                       ]}
                     >
                       {cur}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+
+              <Text style={styles.fieldLabel}>PAID FROM (REVENUE SOURCE)</Text>
+              <View style={styles.chipsWrap}>
+                {(
+                  [
+                    { id: "both", label: "Both (Shared)" },
+                    { id: "crm", label: "CRM Revenue" },
+                    { id: "pos", label: "POS Walk-in" },
+                  ] as const
+                ).map((opt) => (
+                  <Pressable
+                    key={opt.id}
+                    onPress={() => setMemberFundingSource(opt.id)}
+                    style={[
+                      styles.chip,
+                      memberFundingSource === opt.id && styles.chipActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.chipText,
+                        memberFundingSource === opt.id && styles.chipTextActive,
+                      ]}
+                    >
+                      {opt.label}
                     </Text>
                   </Pressable>
                 ))}
@@ -1002,6 +1103,35 @@ export function EmployeePayrollVault({
                       ]}
                     >
                       {cur}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+
+              <Text style={styles.fieldLabel}>PAID FROM (REVENUE SOURCE)</Text>
+              <View style={styles.chipsWrap}>
+                {(
+                  [
+                    { id: "both", label: "Both (Shared)" },
+                    { id: "crm", label: "CRM Revenue" },
+                    { id: "pos", label: "POS Walk-in" },
+                  ] as const
+                ).map((opt) => (
+                  <Pressable
+                    key={opt.id}
+                    onPress={() => setOffAppFundingSource(opt.id)}
+                    style={[
+                      styles.chip,
+                      offAppFundingSource === opt.id && styles.chipActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.chipText,
+                        offAppFundingSource === opt.id && styles.chipTextActive,
+                      ]}
+                    >
+                      {opt.label}
                     </Text>
                   </Pressable>
                 ))}

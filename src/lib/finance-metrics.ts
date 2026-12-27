@@ -1,8 +1,10 @@
 import {
+  classifyReceiptChannel,
   convertCurrencyAmount,
   parseDateParts,
   parseExpenseAmount,
   type FinancialTargetRecord,
+  type RevenueSourceScope,
   type TargetRevenueBasis,
 } from "./finance-types";
 
@@ -22,6 +24,11 @@ export interface MetricInvoice {
 export interface MetricReceipt {
   id: string;
   invoice_id?: string | null;
+  client_id?: string | null;
+  client_name?: string | null;
+  rail?: string | null;
+  notes?: string | null;
+  sale_channel?: "crm" | "pos" | null;
   amount: number;
   currency?: string | null;
   status?: string | null;
@@ -40,9 +47,16 @@ export interface MetricExpense {
 
 export interface AnnualMetrics {
   yearRevenue: number;
+  yearTotalRevenue: number;
+  yearCrmRevenue: number;
+  yearPosRevenue: number;
+  yearCrmCount: number;
+  yearPosCount: number;
   yearExpenses: number;
   yearNetProfit: number;
   monthlyRevenue: number[];
+  monthlyCrmRevenue: number[];
+  monthlyPosRevenue: number[];
   monthlyExpenses: number[];
 }
 
@@ -74,6 +88,7 @@ export function computeAnnualMetrics(params: {
   targetCurrency: string;
   baseCurrency: string;
   basis: TargetRevenueBasis;
+  source?: RevenueSourceScope;
   invoices: MetricInvoice[];
   receipts: MetricReceipt[];
   expenses: MetricExpense[];
@@ -83,13 +98,17 @@ export function computeAnnualMetrics(params: {
     targetCurrency,
     baseCurrency,
     basis,
+    source = "both",
     invoices,
     receipts,
     expenses,
   } = params;
 
-  const monthlyRevenue = Array(12).fill(0) as number[];
+  const monthlyCrmRevenue = Array(12).fill(0) as number[];
+  const monthlyPosRevenue = Array(12).fill(0) as number[];
   const monthlyExpenses = Array(12).fill(0) as number[];
+  let yearCrmCount = 0;
+  let yearPosCount = 0;
 
   const convert = (amt: number, curr?: string | null) =>
     convertCurrencyAmount(amt, curr || baseCurrency, targetCurrency);
@@ -112,7 +131,8 @@ export function computeAnnualMetrics(params: {
       if (status === "PAID") {
         const parts = parseDateParts(inv.paid_at, inv.updated_at || inv.created_at || inv.date);
         if (parts && parts.year === targetYear) {
-          monthlyRevenue[parts.month] += convert(amt, inv.currency);
+          monthlyCrmRevenue[parts.month] += convert(amt, inv.currency);
+          yearCrmCount += 1;
         }
       } else if (status === "PARTIAL" || Number(inv.amount_paid || 0) > 0) {
         const history = Array.isArray(inv.payment_history) ? inv.payment_history : [];
@@ -121,14 +141,16 @@ export function computeAnnualMetrics(params: {
             const pAmt = parseExpenseAmount(entry.amount);
             const parts = parseDateParts(entry.date, inv.updated_at || inv.created_at);
             if (pAmt > 0 && parts && parts.year === targetYear) {
-              monthlyRevenue[parts.month] += convert(pAmt, inv.currency);
+              monthlyCrmRevenue[parts.month] += convert(pAmt, inv.currency);
+              yearCrmCount += 1;
             }
           }
         } else {
           const paidPortion = Math.min(amt, Math.max(0, parseExpenseAmount(inv.amount_paid)));
           const parts = parseDateParts(inv.updated_at, inv.created_at || inv.date);
           if (paidPortion > 0 && parts && parts.year === targetYear) {
-            monthlyRevenue[parts.month] += convert(paidPortion, inv.currency);
+            monthlyCrmRevenue[parts.month] += convert(paidPortion, inv.currency);
+            yearCrmCount += 1;
           }
         }
       }
@@ -142,7 +164,14 @@ export function computeAnnualMetrics(params: {
       if (amt <= 0) continue;
       const parts = parseDateParts(r.date, r.created_at);
       if (parts && parts.year === targetYear) {
-        monthlyRevenue[parts.month] += convert(amt, r.currency);
+        const val = convert(amt, r.currency);
+        if (classifyReceiptChannel(r) === "pos") {
+          monthlyPosRevenue[parts.month] += val;
+          yearPosCount += 1;
+        } else {
+          monthlyCrmRevenue[parts.month] += val;
+          yearCrmCount += 1;
+        }
       }
     }
   } else {
@@ -154,7 +183,8 @@ export function computeAnnualMetrics(params: {
       if (amt <= 0) continue;
       const parts = parseDateParts(inv.date, inv.created_at || inv.updated_at);
       if (parts && parts.year === targetYear) {
-        monthlyRevenue[parts.month] += convert(amt, inv.currency);
+        monthlyCrmRevenue[parts.month] += convert(amt, inv.currency);
+        yearCrmCount += 1;
       }
     }
 
@@ -166,7 +196,14 @@ export function computeAnnualMetrics(params: {
       if (amt <= 0) continue;
       const parts = parseDateParts(r.date, r.created_at);
       if (parts && parts.year === targetYear) {
-        monthlyRevenue[parts.month] += convert(amt, r.currency);
+        const val = convert(amt, r.currency);
+        if (classifyReceiptChannel(r) === "pos") {
+          monthlyPosRevenue[parts.month] += val;
+          yearPosCount += 1;
+        } else {
+          monthlyCrmRevenue[parts.month] += val;
+          yearCrmCount += 1;
+        }
       }
     }
   }
@@ -180,14 +217,35 @@ export function computeAnnualMetrics(params: {
     }
   }
 
-  const yearRevenue = monthlyRevenue.reduce((sum, v) => sum + v, 0);
+  const yearCrmRevenue = monthlyCrmRevenue.reduce((sum, v) => sum + v, 0);
+  const yearPosRevenue = monthlyPosRevenue.reduce((sum, v) => sum + v, 0);
+  const yearTotalRevenue = yearCrmRevenue + yearPosRevenue;
+  const monthlyRevenue =
+    source === "crm"
+      ? monthlyCrmRevenue
+      : source === "pos"
+      ? monthlyPosRevenue
+      : monthlyCrmRevenue.map((v, i) => v + monthlyPosRevenue[i]);
+  const yearRevenue =
+    source === "crm"
+      ? yearCrmRevenue
+      : source === "pos"
+      ? yearPosRevenue
+      : yearTotalRevenue;
   const yearExpenses = monthlyExpenses.reduce((sum, v) => sum + v, 0);
 
   return {
     yearRevenue,
+    yearTotalRevenue,
+    yearCrmRevenue,
+    yearPosRevenue,
+    yearCrmCount,
+    yearPosCount,
     yearExpenses,
     yearNetProfit: yearRevenue - yearExpenses,
     monthlyRevenue,
+    monthlyCrmRevenue,
+    monthlyPosRevenue,
     monthlyExpenses,
   };
 }

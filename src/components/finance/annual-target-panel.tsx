@@ -40,9 +40,12 @@ import {
   COMMON_CURRENCIES,
   MONTH_LABELS,
   formatMoney,
+  getRevenueSourceLabel,
+  normalizeRevenueSourceScope,
   parseExpenseAmount,
   type CompanyTaxBasis,
   type CustomCompanyTaxRule,
+  type RevenueSourceScope,
   type TargetRevenueBasis,
 } from "@/lib/finance-types";
 import {
@@ -81,12 +84,16 @@ export function AnnualTargetPanel({
 
   const currentYear = new Date().getFullYear();
   const [selectedYear, setSelectedYear] = useState<number>(currentYear);
+  const [sourceOverride, setSourceOverride] = useState<RevenueSourceScope | null>(null);
   const [showMonthly, setShowMonthly] = useState(false);
 
   // Edit / Setup Modal state
   const [modalOpen, setModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [formRevenueTarget, setFormRevenueTarget] = useState("");
+  const [formRevenueSource, setFormRevenueSource] = useState<RevenueSourceScope>("both");
+  const [formCrmSubTarget, setFormCrmSubTarget] = useState("");
+  const [formPosSubTarget, setFormPosSubTarget] = useState("");
   const [formExpenseBudget, setFormExpenseBudget] = useState("");
   const [formProfitTarget, setFormProfitTarget] = useState("");
   const [formCurrency, setFormCurrency] = useState(baseCurrency.toUpperCase());
@@ -119,6 +126,8 @@ export function AnnualTargetPanel({
   ).toUpperCase();
   const revenueBasis: TargetRevenueBasis =
     activeTarget?.revenue_basis || "collected";
+  const effectiveSource: RevenueSourceScope =
+    sourceOverride || normalizeRevenueSourceScope(activeTarget?.revenue_source);
 
   const metrics = useMemo(
     () =>
@@ -127,11 +136,12 @@ export function AnnualTargetPanel({
         targetCurrency: displayCurrency,
         baseCurrency,
         basis: revenueBasis,
+        source: effectiveSource,
         invoices,
         receipts,
         expenses,
       }),
-    [baseCurrency, displayCurrency, expenses, invoices, receipts, revenueBasis, selectedYear]
+    [baseCurrency, displayCurrency, effectiveSource, expenses, invoices, receipts, revenueBasis, selectedYear]
   );
 
   const pace = useMemo(() => {
@@ -168,6 +178,15 @@ export function AnnualTargetPanel({
     const existing = targets.find((t) => t.target_year === year) || null;
     setSelectedYear(year);
     setFormRevenueTarget(existing ? String(existing.revenue_target) : "");
+    setFormRevenueSource(
+      normalizeRevenueSourceScope(existing?.revenue_source || effectiveSource)
+    );
+    setFormCrmSubTarget(
+      existing?.crm_revenue_target != null ? String(existing.crm_revenue_target) : ""
+    );
+    setFormPosSubTarget(
+      existing?.pos_revenue_target != null ? String(existing.pos_revenue_target) : ""
+    );
     setFormExpenseBudget(
       existing?.expense_budget != null ? String(existing.expense_budget) : ""
     );
@@ -233,12 +252,23 @@ export function AnnualTargetPanel({
     const profTarget = formProfitTarget.trim()
       ? parseExpenseAmount(formProfitTarget)
       : null;
+    const crmSub =
+      formRevenueSource === "both" && formCrmSubTarget.trim()
+        ? parseExpenseAmount(formCrmSubTarget)
+        : null;
+    const posSub =
+      formRevenueSource === "both" && formPosSubTarget.trim()
+        ? parseExpenseAmount(formPosSubTarget)
+        : null;
 
     setSaving(true);
     try {
       await saveTarget({
         targetYear: selectedYear,
         revenueTarget: revTarget,
+        revenueSource: formRevenueSource,
+        crmRevenueTarget: crmSub,
+        posRevenueTarget: posSub,
         expenseBudget: expBudget,
         profitTarget: profTarget,
         currency: formCurrency,
@@ -246,6 +276,7 @@ export function AnnualTargetPanel({
         companyTaxRules: formTaxRules,
         notes: formNotes.trim() || null,
       });
+      setSourceOverride(null);
       setModalOpen(false);
     } catch (err) {
       Alert.alert(
@@ -356,7 +387,10 @@ export function AnnualTargetPanel({
             return (
               <Pressable
                 key={yr}
-                onPress={() => setSelectedYear(yr)}
+                onPress={() => {
+                  setSelectedYear(yr);
+                  setSourceOverride(null);
+                }}
                 style={[styles.yearChip, selected && styles.yearChipActive]}
               >
                 <Text
@@ -398,6 +432,35 @@ export function AnnualTargetPanel({
         ) : null}
       </View>
 
+      {/* Revenue Source Filter (Both / CRM / POS Walk-in) */}
+      <View style={styles.chipsWrap}>
+        {(
+          [
+            { id: "both", label: "Both (CRM + POS)" },
+            { id: "crm", label: "CRM Customers" },
+            { id: "pos", label: "POS Walk-in" },
+          ] as const
+        ).map((opt) => (
+          <Pressable
+            key={opt.id}
+            onPress={() => setSourceOverride(opt.id)}
+            style={[
+              styles.chip,
+              effectiveSource === opt.id && styles.chipActive,
+            ]}
+          >
+            <Text
+              style={[
+                styles.chipText,
+                effectiveSource === opt.id && styles.chipTextActive,
+              ]}
+            >
+              {opt.label}
+            </Text>
+          </Pressable>
+        ))}
+      </View>
+
       {error ? (
         <GlassCard variant="danger" radius={16} style={styles.errorCard}>
           <Text style={styles.errorText}>{error}</Text>
@@ -410,7 +473,7 @@ export function AnnualTargetPanel({
           <View style={styles.heroHeader}>
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={styles.eyebrow}>
-                {selectedYear} REVENUE TARGET ·{" "}
+                {selectedYear} TARGET · {getRevenueSourceLabel(effectiveSource).toUpperCase()} ·{" "}
                 {revenueBasis === "collected" ? "COLLECTED" : "INVOICED"}
               </Text>
               <Text
@@ -490,6 +553,59 @@ export function AnnualTargetPanel({
           ) : null}
         </GlassCard>
       )}
+
+      {/* CRM Customers vs POS Walk-in Revenue Split */}
+      <View style={styles.kpiGrid}>
+        <GlassCard
+          radius={18}
+          style={[
+            styles.kpiBox,
+            effectiveSource === "crm" && { borderColor: GlassColors.sky },
+          ]}
+        >
+          <Text style={[styles.kpiLabel, { color: GlassColors.sky }]}>
+            CRM CUSTOMERS
+          </Text>
+          <Text
+            style={styles.kpiVal}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.75}
+          >
+            {formatMoney(metrics.yearCrmRevenue, displayCurrency, { compact: true })}
+          </Text>
+          <Text style={styles.kpiMeta} numberOfLines={1}>
+            {activeTarget?.crm_revenue_target
+              ? `Goal ${formatMoney(activeTarget.crm_revenue_target, displayCurrency, { compact: true })}`
+              : `${metrics.yearCrmCount} CRM ${metrics.yearCrmCount === 1 ? "sale" : "sales"}`}
+          </Text>
+        </GlassCard>
+
+        <GlassCard
+          radius={18}
+          style={[
+            styles.kpiBox,
+            effectiveSource === "pos" && { borderColor: GlassColors.accent },
+          ]}
+        >
+          <Text style={[styles.kpiLabel, { color: GlassColors.accent }]}>
+            POS WALK-IN
+          </Text>
+          <Text
+            style={styles.kpiVal}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.75}
+          >
+            {formatMoney(metrics.yearPosRevenue, displayCurrency, { compact: true })}
+          </Text>
+          <Text style={styles.kpiMeta} numberOfLines={1}>
+            {activeTarget?.pos_revenue_target
+              ? `Goal ${formatMoney(activeTarget.pos_revenue_target, displayCurrency, { compact: true })}`
+              : `${metrics.yearPosCount} walk-in ${metrics.yearPosCount === 1 ? "receipt" : "receipts"}`}
+          </Text>
+        </GlassCard>
+      </View>
 
       {/* KPI Breakdown Grid */}
       <View style={styles.kpiGrid}>
@@ -774,6 +890,59 @@ export function AnnualTargetPanel({
                   </Pressable>
                 ))}
               </View>
+
+              <Text style={styles.fieldLabel}>REVENUE SOURCE FOR THIS TARGET</Text>
+              <View style={styles.chipsWrap}>
+                {(
+                  [
+                    { id: "both", label: "Both (CRM + POS)" },
+                    { id: "crm", label: "CRM Only" },
+                    { id: "pos", label: "POS Walk-in Only" },
+                  ] as const
+                ).map((opt) => (
+                  <Pressable
+                    key={opt.id}
+                    onPress={() => setFormRevenueSource(opt.id)}
+                    style={[
+                      styles.chip,
+                      formRevenueSource === opt.id && styles.chipActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.chipText,
+                        formRevenueSource === opt.id && styles.chipTextActive,
+                      ]}
+                    >
+                      {opt.label}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+
+              {formRevenueSource === "both" ? (
+                <View style={{ gap: 8 }}>
+                  <Text style={styles.fieldLabel}>
+                    OPTIONAL CHANNEL SUB-GOALS (CRM &amp; POS WALK-IN)
+                  </Text>
+                  <View style={{ flexDirection: "row", gap: 8 }}>
+                    <GlassInput
+                      value={formCrmSubTarget}
+                      onChangeText={setFormCrmSubTarget}
+                      placeholder="CRM Goal"
+                      keyboardType="decimal-pad"
+                      style={{ flex: 1 }}
+                    />
+                    <GlassInput
+                      value={formPosSubTarget}
+                      onChangeText={setFormPosSubTarget}
+                      placeholder="POS Walk-in Goal"
+                      keyboardType="decimal-pad"
+                      style={{ flex: 1 }}
+                    />
+                  </View>
+                </View>
+              ) : null}
 
               <Text style={styles.fieldLabel}>REVENUE BASIS</Text>
               <View style={styles.chipsWrap}>

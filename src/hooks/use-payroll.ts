@@ -3,6 +3,7 @@ import { apiFetch } from "@/lib/api";
 import type {
   OffAppPayrollEntry,
   PayrollAuditEntry,
+  PayrollFundingSource,
   PayrollSettings,
   PayrollSummary,
   PayrollTeamMember,
@@ -43,6 +44,11 @@ const DEFAULT_PAYROLL_STATE: PayrollState = {
     totalsByCurrency: {},
     employeeTaxByCurrency: {},
     employerTaxByCurrency: {},
+    byFundingSource: {
+      crm: { count: 0, grossByCurrency: {}, employerTaxByCurrency: {} },
+      pos: { count: 0, grossByCurrency: {}, employerTaxByCurrency: {} },
+      both: { count: 0, grossByCurrency: {}, employerTaxByCurrency: {} },
+    },
   },
   teamMembers: [],
   offAppEntries: [],
@@ -222,6 +228,7 @@ export function usePayroll(isOnline = true, userId?: string | null) {
       monthlySalary: number;
       currency: string;
       isActive?: boolean;
+      fundingSource?: PayrollFundingSource;
       notes?: string | null;
     }): Promise<string> => {
       const res = await apiFetch<{ id?: string }>("/api/expenses/payroll", {
@@ -250,6 +257,7 @@ export function usePayroll(isOnline = true, userId?: string | null) {
       monthlySalary: number;
       currency: string;
       isActive?: boolean;
+      fundingSource?: PayrollFundingSource;
       notes?: string | null;
     }): Promise<string> => {
       const res = await apiFetch<{ id?: string }>("/api/expenses/payroll", {

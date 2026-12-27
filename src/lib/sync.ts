@@ -5,7 +5,7 @@ import {
   setSyncMeta,
   type PendingMutationRow,
 } from "./db";
-import { slugifyCategory } from "./finance-types";
+import { classifyReceiptChannel, slugifyCategory, type SaleChannel } from "./finance-types";
 
 function generateUuid(): string {
   return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
@@ -76,27 +76,40 @@ export async function enqueueOfflineClientCreate(input: {
  */
 export async function enqueueOfflinePosSale(input: {
   clientName: string;
+  clientId?: string | null;
+  saleChannel?: SaleChannel;
+  notes?: string | null;
   currency: string;
   rail: string;
   items: Array<{ productId?: string; description: string; quantity: number; unitPrice: number }>;
-}): Promise<{ mutationId: string; receiptNumber: string; totalAmount: number }> {
+}): Promise<{ mutationId: string; receiptNumber: string; totalAmount: number; saleChannel: SaleChannel }> {
   const db = await getLocalDb();
   const mutationId = `mut_pos_${generateUuid()}`;
   const localReceiptId = `local_rcp_${generateUuid()}`;
   const receiptNumber = `RCP-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
   const totalAmount = input.items.reduce((sum, i) => sum + i.quantity * i.unitPrice, 0);
   const now = new Date().toISOString();
+  const saleChannel: SaleChannel =
+    input.saleChannel || (input.clientId ? "crm" : "pos");
+  const saleNotes =
+    input.notes ||
+    (saleChannel === "crm"
+      ? "Mobile POS Sale (CRM Customer)"
+      : "Counter / Walk-in Sale (Mobile POS)");
 
   await db.runAsync(
-    `INSERT INTO receipts (id, receipt_number, client_name, amount, currency, rail, status, items_json, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, 'PAID', ?, ?)`,
+    `INSERT INTO receipts (id, receipt_number, client_name, client_id, amount, currency, rail, status, sale_channel, notes, items_json, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'PAID', ?, ?, ?, ?)`,
     [
       localReceiptId,
       receiptNumber,
       input.clientName || "Walk-in Customer",
+      input.clientId || null,
       totalAmount,
       input.currency.toUpperCase(),
       input.rail || "Cash / POS",
+      saleChannel,
+      saleNotes,
       JSON.stringify(input.items),
       now,
     ]
@@ -120,6 +133,9 @@ export async function enqueueOfflinePosSale(input: {
       JSON.stringify({
         receiptNumber,
         clientName: input.clientName || "Walk-in Customer",
+        clientId: input.clientId || null,
+        saleChannel,
+        notes: saleNotes,
         amount: totalAmount,
         currency: input.currency.toUpperCase(),
         rail: input.rail || "Cash / POS",
@@ -130,7 +146,7 @@ export async function enqueueOfflinePosSale(input: {
     ]
   );
 
-  return { mutationId, receiptNumber, totalAmount };
+  return { mutationId, receiptNumber, totalAmount, saleChannel };
 }
 
 export async function enqueueOfflineProductCreate(input: {
@@ -535,25 +551,41 @@ export async function syncWithServer(): Promise<SyncRunSummary> {
   }
 
   for (const r of receipts) {
+    const channel = classifyReceiptChannel({
+      sale_channel: r.sale_channel ?? null,
+      invoice_id: r.invoice_id ?? null,
+      client_id: r.client_id ?? null,
+      client_name: r.client_name ?? null,
+      rail: r.rail ?? null,
+      notes: r.notes ?? null,
+    });
     await db.runAsync(
-      `INSERT INTO receipts (id, receipt_number, client_name, amount, currency, rail, status, items_json, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO receipts (id, receipt_number, client_name, client_id, invoice_id, amount, currency, rail, status, sale_channel, notes, items_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          receipt_number = excluded.receipt_number,
          client_name = excluded.client_name,
+         client_id = excluded.client_id,
+         invoice_id = excluded.invoice_id,
          amount = excluded.amount,
          currency = excluded.currency,
          rail = excluded.rail,
          status = excluded.status,
+         sale_channel = excluded.sale_channel,
+         notes = excluded.notes,
          items_json = excluded.items_json`,
       [
         String(r.id),
         String(r.receipt_number || ""),
         String(r.client_name || "Customer"),
+        r.client_id ? String(r.client_id) : null,
+        r.invoice_id ? String(r.invoice_id) : null,
         Number(r.amount ?? 0),
         String(r.currency || "USD"),
         r.rail ?? null,
         r.status ?? "PAID",
+        channel,
+        r.notes ?? null,
         typeof r.items === "string" ? r.items : JSON.stringify(r.items || []),
         r.created_at || new Date().toISOString(),
       ]

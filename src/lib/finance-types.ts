@@ -1,5 +1,70 @@
 export type TargetRevenueBasis = "collected" | "invoiced";
 export type CompanyTaxBasis = "net_profit" | "gross_revenue";
+export type SaleChannel = "crm" | "pos";
+export type RevenueSourceScope = "both" | "crm" | "pos";
+export type PayrollFundingSource = "both" | "crm" | "pos";
+
+export function normalizeRevenueSourceScope(raw?: string | null): RevenueSourceScope {
+  const val = String(raw || "").trim().toLowerCase();
+  if (val === "crm") return "crm";
+  if (val === "pos") return "pos";
+  return "both";
+}
+
+export function normalizePayrollFundingSource(raw?: string | null): PayrollFundingSource {
+  const val = String(raw || "").trim().toLowerCase();
+  if (val === "crm") return "crm";
+  if (val === "pos") return "pos";
+  return "both";
+}
+
+export function getRevenueSourceLabel(scope: RevenueSourceScope): string {
+  if (scope === "crm") return "CRM Customers";
+  if (scope === "pos") return "POS Walk-in";
+  return "CRM + POS Walk-in";
+}
+
+export function getFundingSourceLabel(source: PayrollFundingSource): string {
+  if (source === "crm") return "CRM Revenue";
+  if (source === "pos") return "POS Walk-in";
+  return "Both (Shared)";
+}
+
+export function classifyReceiptChannel(receipt: {
+  sale_channel?: string | null;
+  invoice_id?: string | null;
+  client_id?: string | null;
+  client_name?: string | null;
+  rail?: string | null;
+  notes?: string | null;
+}): SaleChannel {
+  const explicit = String(receipt.sale_channel || "").trim().toLowerCase();
+  if (explicit === "pos") return "pos";
+  if (explicit === "crm") return "crm";
+  if (receipt.invoice_id) return "crm";
+
+  const notes = String(receipt.notes || "");
+  const clientName = String(receipt.client_name || "").trim();
+  const rail = String(receipt.rail || "");
+
+  if (
+    /counter\s*\/?\s*walk-?in|counter\s+sale|pos\s+sale|quick\s+sale|desktop\s+pos|walk-in/i.test(
+      notes
+    )
+  ) {
+    return "pos";
+  }
+
+  if (/^walk-?in(\s+customer)?$/i.test(clientName)) {
+    return "pos";
+  }
+
+  if (!receipt.client_id && /\b(cash|pos|mobile\s+money)\b/i.test(rail)) {
+    return "pos";
+  }
+
+  return "crm";
+}
 
 export interface CustomCompanyTaxRule {
   id: string;
@@ -14,6 +79,9 @@ export interface FinancialTargetRecord {
   organization_id: string;
   target_year: number;
   revenue_target: number;
+  revenue_source?: RevenueSourceScope;
+  crm_revenue_target?: number | null;
+  pos_revenue_target?: number | null;
   expense_budget: number | null;
   profit_target: number | null;
   currency: string;
@@ -28,6 +96,9 @@ export interface FinancialTargetRecord {
 export interface SaveFinancialTargetInput {
   targetYear: number;
   revenueTarget: number;
+  revenueSource?: RevenueSourceScope;
+  crmRevenueTarget?: number | null;
+  posRevenueTarget?: number | null;
   expenseBudget?: number | null;
   profitTarget?: number | null;
   currency?: string;
@@ -78,6 +149,7 @@ export interface PayrollTeamMember {
   monthlySalary: number;
   currency: string;
   isActive: boolean;
+  fundingSource?: PayrollFundingSource;
   notes: string | null;
 }
 
@@ -88,8 +160,15 @@ export interface OffAppPayrollEntry {
   monthlySalary: number;
   currency: string;
   isActive: boolean;
+  fundingSource?: PayrollFundingSource;
   notes: string | null;
   updatedAt?: string;
+}
+
+export interface PayrollFundingBucket {
+  count: number;
+  grossByCurrency: Record<string, number>;
+  employerTaxByCurrency: Record<string, number>;
 }
 
 export interface PayrollSummary {
@@ -97,6 +176,7 @@ export interface PayrollSummary {
   totalsByCurrency: Record<string, number>;
   employeeTaxByCurrency: Record<string, number>;
   employerTaxByCurrency: Record<string, number>;
+  byFundingSource?: Record<PayrollFundingSource, PayrollFundingBucket>;
 }
 
 export interface ExpenseCategoryDef {

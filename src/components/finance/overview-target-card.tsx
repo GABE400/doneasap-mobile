@@ -18,7 +18,11 @@ import {
   type MetricInvoice,
   type MetricReceipt,
 } from "@/lib/finance-metrics";
-import { formatMoney } from "@/lib/finance-types";
+import {
+  formatMoney,
+  getRevenueSourceLabel,
+  normalizeRevenueSourceScope,
+} from "@/lib/finance-types";
 import { GlassCard, GlassColors } from "@/components/liquid-glass";
 
 interface OverviewTargetCardProps {
@@ -45,11 +49,13 @@ export function OverviewTargetCard({
   const summary = useMemo(() => {
     if (!activeTarget || activeTarget.revenue_target <= 0) return null;
     const targetCurrency = (activeTarget.currency || baseCurrency || "USD").toUpperCase();
+    const source = normalizeRevenueSourceScope(activeTarget.revenue_source);
     const metrics = computeAnnualMetrics({
       targetYear: activeTarget.target_year,
       targetCurrency,
       baseCurrency,
       basis: activeTarget.revenue_basis,
+      source,
       invoices,
       receipts,
       expenses,
@@ -61,6 +67,7 @@ export function OverviewTargetCard({
     );
     return {
       targetCurrency,
+      source,
       earned: metrics.yearRevenue,
       expenses: metrics.yearExpenses,
       netProfit: metrics.yearNetProfit,
@@ -127,7 +134,7 @@ export function OverviewTargetCard({
             </View>
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={styles.eyebrow} numberOfLines={1}>
-                {activeTarget.target_year} ANNUAL TARGET ·{" "}
+                {activeTarget.target_year} TARGET · {getRevenueSourceLabel(summary.source).toUpperCase()} ·{" "}
                 {activeTarget.revenue_basis === "collected" ? "COLLECTED" : "INVOICED"}
               </Text>
               <Text style={styles.headline} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>

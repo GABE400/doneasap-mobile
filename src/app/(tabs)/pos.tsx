@@ -69,8 +69,9 @@ export default function PosScreen() {
   const [cart, setCart] = useState<Record<string, number>>({});
   const [customItems, setCustomItems] = useState<CustomCartItem[]>([]);
 
-  // Checkout Sheet
+  // Checkout Sheet (supports BOTH Walk-in POS and CRM Customer sales)
   const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
   const [customerName, setCustomerName] = useState("Walk-in Customer");
   const [rail, setRail] = useState<"Cash" | "Mobile Money" | "Card">("Cash");
   const [saving, setSaving] = useState(false);
@@ -168,14 +169,28 @@ export default function PosScreen() {
     try {
       const soldItems = [...cartItems];
       const buyer = customerName.trim() || "Walk-in Customer";
+      const matchedClient =
+        (selectedClientId
+          ? clients.find((c) => c.id === selectedClientId)
+          : clients.find(
+              (c) => c.name.trim().toLowerCase() === buyer.toLowerCase()
+            )) || null;
+      const isCrmSale = Boolean(matchedClient);
       const sale = await enqueueOfflinePosSale({
         clientName: buyer,
+        clientId: matchedClient?.id || null,
+        saleChannel: isCrmSale ? "crm" : "pos",
+        notes: isCrmSale
+          ? `Mobile POS Sale · CRM Customer (${matchedClient!.name})`
+          : "Counter / Walk-in Sale (Mobile POS)",
         currency,
         rail,
         items: soldItems,
       });
       setCart({});
       setCustomItems([]);
+      setSelectedClientId(null);
+      setCustomerName("Walk-in Customer");
       setCheckoutOpen(false);
       await refreshLocalCounters();
       if (isOnline) {
@@ -552,7 +567,18 @@ export default function PosScreen() {
                 ))}
               </View>
 
-              <Text style={styles.label}>CUSTOMER</Text>
+              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                <Text style={styles.label}>CUSTOMER (WALK-IN OR CRM)</Text>
+                <Text
+                  style={{
+                    fontSize: 10.5,
+                    fontWeight: "800",
+                    color: selectedClientId ? GlassColors.sky : GlassColors.accent,
+                  }}
+                >
+                  {selectedClientId ? "CRM CUSTOMER SALE" : "POS WALK-IN SALE"}
+                </Text>
+              </View>
               {clients.length > 0 ? (
                 <ScrollView
                   horizontal
@@ -560,27 +586,33 @@ export default function PosScreen() {
                   contentContainerStyle={styles.clientChipsRow}
                 >
                   <Pressable
-                    onPress={() => setCustomerName("Walk-in Customer")}
+                    onPress={() => {
+                      setSelectedClientId(null);
+                      setCustomerName("Walk-in Customer");
+                    }}
                     style={[
                       styles.clientChip,
-                      customerName === "Walk-in Customer" && styles.clientChipActive,
+                      !selectedClientId && styles.clientChipActive,
                     ]}
                   >
                     <Text
                       style={[
                         styles.clientChipText,
-                        customerName === "Walk-in Customer" && styles.clientChipTextActive,
+                        !selectedClientId && styles.clientChipTextActive,
                       ]}
                     >
-                      Walk-in
+                      Walk-in (POS)
                     </Text>
                   </Pressable>
                   {clients.slice(0, 12).map((c) => {
-                    const active = customerName === c.name;
+                    const active = selectedClientId === c.id;
                     return (
                       <Pressable
                         key={c.id}
-                        onPress={() => setCustomerName(c.name)}
+                        onPress={() => {
+                          setSelectedClientId(c.id);
+                          setCustomerName(c.name);
+                        }}
                         style={[styles.clientChip, active && styles.clientChipActive]}
                       >
                         <Text
@@ -596,8 +628,14 @@ export default function PosScreen() {
               ) : null}
               <GlassInput
                 value={customerName}
-                onChangeText={setCustomerName}
-                placeholder="Customer name"
+                onChangeText={(val) => {
+                  setCustomerName(val);
+                  const matched = clients.find(
+                    (c) => c.name.trim().toLowerCase() === val.trim().toLowerCase()
+                  );
+                  setSelectedClientId(matched ? matched.id : null);
+                }}
+                placeholder="Walk-in or CRM customer name"
               />
 
               <GlassButton onPress={handleCompleteSale} disabled={saving}>
