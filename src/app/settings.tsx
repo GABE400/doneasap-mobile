@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -13,6 +14,7 @@ import {
 } from "react-native";
 import { useRouter } from "expo-router";
 import {
+  AlertTriangle,
   Bell,
   Building2,
   Save,
@@ -36,6 +38,7 @@ import {
   GlassColors,
   GlassInput,
   GlassPill,
+  GlassSheet,
   LiquidScreen,
 } from "@/components/liquid-glass";
 import { RatingModal, StarRow } from "@/components/rating-modal";
@@ -90,12 +93,18 @@ interface UserProfile {
 
 export default function SettingsScreen() {
   const router = useRouter();
-  const { user, isOnline, refreshUser, refreshBilling, logout } = useAuth();
+  const { user, isOnline, refreshUser, refreshBilling, logout, deleteAccount } = useAuth();
   const [section, setSection] = useState<"profile" | "workspace" | "ai">("profile");
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(isOnline);
   const [savingProfile, setSavingProfile] = useState(false);
   const [savingPassword, setSavingPassword] = useState(false);
   const [savingWorkspace, setSavingWorkspace] = useState(false);
+
+  // Permanent Account Deletion modal state
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState("");
+  const [deletePassword, setDeletePassword] = useState("");
+  const [deletingAccount, setDeletingAccount] = useState(false);
 
   // BYOK AI Keys
   const [aiKeys, setAiKeys] = useState<AiKeyItem[]>([]);
@@ -179,8 +188,51 @@ export default function SettingsScreen() {
   }, [isOnline, user?.name, user?.role]);
 
   useEffect(() => {
-    loadSettings();
-  }, [loadSettings]);
+    let active = true;
+    if (!isOnline) {
+      return () => {
+        active = false;
+      };
+    }
+    Promise.all([
+      apiFetch<{ profile?: UserProfile }>("/api/auth/profile"),
+      apiFetch<{ organization?: OrgBranding }>("/api/settings/branding"),
+      apiFetch<{ userKeys?: AiKeyItem[] }>("/api/ai/keys"),
+    ])
+      .then(([profRes, orgRes, keysRes]) => {
+        if (!active) return;
+        if (keysRes.ok && Array.isArray(keysRes.data?.userKeys)) {
+          setAiKeys(keysRes.data.userKeys);
+        }
+        if (profRes.ok && profRes.data?.profile) {
+          const p = profRes.data.profile;
+          setFullName(p.name || user?.name || "");
+          setJobTitle(p.jobTitle || "");
+          setDepartment(p.department || "");
+          setPhone(p.phone || "");
+          setBirthday(p.birthday || "");
+          setOrgRole(p.orgRole || user?.role || "owner");
+        }
+        if (orgRes.ok && orgRes.data?.organization) {
+          const org = orgRes.data.organization;
+          setCompanyName(org.name || "");
+          setWebsite(org.website || "");
+          setCountry(org.country || "");
+          setAddress(org.address || "");
+          setBaseCurrency((org.base_currency || "USD").toUpperCase());
+          setTaxIdLabel(org.tax_id_label || "Tax ID");
+          setTaxId(org.tax_id || "");
+          setDefaultTaxRate(String(org.default_tax_rate ?? 0));
+          setIsVatRegistered(Boolean(org.is_vat_registered));
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOnline, user?.name, user?.role]);
 
   useEffect(() => {
     let active = true;
@@ -412,6 +464,48 @@ export default function SettingsScreen() {
         },
       ]
     );
+  };
+
+  const handleOpenDeleteAccount = () => {
+    if (!isOnline) {
+      Alert.alert("Internet Required", "Reconnect to the internet to permanently delete your account.");
+      return;
+    }
+    setDeleteConfirmText("");
+    setDeletePassword("");
+    setDeleteModalOpen(true);
+  };
+
+  const handleConfirmDeleteAccount = async () => {
+    if (!isOnline) {
+      Alert.alert("Internet Required", "Reconnect to the internet to permanently delete your account.");
+      return;
+    }
+    if (deleteConfirmText.trim().toUpperCase() !== "DELETE") {
+      Alert.alert("Confirmation Required", 'Type "DELETE" in the confirmation box to proceed.');
+      return;
+    }
+    if (!deletePassword.trim()) {
+      Alert.alert("Password Required", "Enter your account password to permanently delete your account.");
+      return;
+    }
+    setDeletingAccount(true);
+    try {
+      const res = await deleteAccount(deletePassword);
+      if (!res.ok) {
+        Alert.alert("Deletion Failed", res.error || "Could not delete account.");
+        return;
+      }
+      setDeleteModalOpen(false);
+      setDeleteConfirmText("");
+      setDeletePassword("");
+      Alert.alert(
+        "Account Deleted",
+        "Your DoneAsap account, workspace data, and local offline cache have been permanently removed."
+      );
+    } finally {
+      setDeletingAccount(false);
+    }
   };
 
   const initials = (fullName || user?.email || "DA")
@@ -946,13 +1040,104 @@ export default function SettingsScreen() {
             </>
           )}
 
-          {/* Always-Accessible Sign Out Button */}
-          <GlassButton variant="danger" onPress={handleConfirmLogout}>
-            <LogOut size={16} color={GlassColors.danger} />
-            <Text style={styles.logoutText}>Sign Out &amp; Clear Offline Data</Text>
+          {/* Always-Accessible Sign Out & Permanent Account Deletion */}
+          <GlassButton variant="secondary" onPress={handleConfirmLogout}>
+            <LogOut size={16} color={GlassColors.text} />
+            <Text style={styles.secondaryBtnText}>Sign Out &amp; Clear Offline Data</Text>
           </GlassButton>
+
+          <GlassCard variant="danger" style={styles.card}>
+            <View style={styles.cardHeader}>
+              <View style={styles.dangerOrb}>
+                <AlertTriangle size={15} color={GlassColors.danger} />
+              </View>
+              <Text style={styles.dangerCardTitle}>Danger Zone</Text>
+            </View>
+            <Text style={styles.switchSub}>
+              Permanently delete your DoneAsap account, cancel any linked web subscription, and
+              erase local offline records. This cannot be undone.
+            </Text>
+            <GlassButton variant="danger" onPress={handleOpenDeleteAccount} style={{ marginTop: 4 }}>
+              <Trash2 size={16} color={GlassColors.danger} />
+              <Text style={styles.logoutText}>Delete Account Permanently</Text>
+            </GlassButton>
+          </GlassCard>
         </ScrollView>
       </KeyboardAvoidingView>
+
+      {/* Permanent Account Deletion Confirmation Sheet */}
+      <Modal
+        visible={deleteModalOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => {
+          if (!deletingAccount) setDeleteModalOpen(false);
+        }}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={styles.modalBackdrop}
+        >
+          <GlassSheet>
+            <View style={styles.modalHeader}>
+              <View style={styles.modalTitleRow}>
+                <AlertTriangle size={18} color={GlassColors.danger} />
+                <Text style={styles.modalTitle} numberOfLines={1}>
+                  Delete Account Permanently
+                </Text>
+              </View>
+              <GlassPill
+                onPress={() => {
+                  if (!deletingAccount) setDeleteModalOpen(false);
+                }}
+                style={styles.closePill}
+              >
+                <X size={16} color={GlassColors.text} />
+              </GlassPill>
+            </View>
+
+            <Text style={styles.deleteWarnText}>
+              This permanently removes your DoneAsap login ({user?.email}), cancels any linked web
+              subscription, and clears offline data on this device. This action cannot be undone.
+            </Text>
+
+            <View style={{ gap: 10 }}>
+              <Text style={styles.label}>TYPE DELETE TO CONFIRM</Text>
+              <GlassInput
+                value={deleteConfirmText}
+                onChangeText={setDeleteConfirmText}
+                placeholder="DELETE"
+                autoCapitalize="characters"
+              />
+              <Text style={styles.label}>ACCOUNT PASSWORD</Text>
+              <GlassInput
+                value={deletePassword}
+                onChangeText={setDeletePassword}
+                placeholder="Enter your password"
+                secureTextEntry
+              />
+            </View>
+
+            <GlassButton
+              variant="danger"
+              onPress={() => {
+                void handleConfirmDeleteAccount();
+              }}
+              disabled={deletingAccount}
+              style={{ marginTop: 4 }}
+            >
+              {deletingAccount ? (
+                <ActivityIndicator color={GlassColors.danger} />
+              ) : (
+                <>
+                  <Trash2 size={15} color={GlassColors.danger} />
+                  <Text style={styles.logoutText}>Permanently Delete My Account</Text>
+                </>
+              )}
+            </GlassButton>
+          </GlassSheet>
+        </KeyboardAvoidingView>
+      </Modal>
 
       <RatingModal
         visible={ratingModalVisible}
@@ -1076,5 +1261,40 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderTopWidth: 1,
     borderTopColor: "rgba(255, 255, 255, 0.08)",
+  },
+  dangerOrb: {
+    width: 30,
+    height: 30,
+    borderRadius: 999,
+    backgroundColor: "rgba(239, 68, 68, 0.16)",
+    borderWidth: 1,
+    borderColor: "rgba(252, 165, 165, 0.36)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  dangerCardTitle: { color: GlassColors.danger, fontSize: 16, fontWeight: "800" },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(3, 5, 12, 0.72)",
+    justifyContent: "flex-end",
+  },
+  modalHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+  },
+  modalTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    flex: 1,
+    minWidth: 0,
+  },
+  modalTitle: { color: GlassColors.text, fontSize: 17, fontWeight: "800", flex: 1 },
+  deleteWarnText: {
+    color: GlassColors.textSecondary,
+    fontSize: 13,
+    lineHeight: 19,
   },
 });
