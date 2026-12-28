@@ -18,6 +18,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   Plus,
   Minus,
+  PackagePlus,
   ShoppingCart,
   CheckCircle2,
   X,
@@ -35,7 +36,12 @@ import {
   type LocalClient,
   type LocalProduct,
 } from "@/lib/db";
-import { enqueueOfflinePosSale, enqueueOfflineProductCreate } from "@/lib/sync";
+import {
+  enqueueOfflinePosSale,
+  enqueueOfflineProductCreate,
+  enqueueOfflineProductRestock,
+  enqueueOfflineProductUpdate,
+} from "@/lib/sync";
 import { downloadLocalReceiptPdf } from "@/lib/documents";
 import {
   GlassButton,
@@ -74,6 +80,7 @@ export default function PosScreen() {
   const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
   const [customerName, setCustomerName] = useState("Walk-in Customer");
   const [rail, setRail] = useState<"Cash" | "Mobile Money" | "Card">("Cash");
+  const [cashTendered, setCashTendered] = useState("");
   const [saving, setSaving] = useState(false);
 
   // Add / Edit Product Sheet
@@ -84,6 +91,11 @@ export default function PosScreen() {
   const [prodSku, setProdSku] = useState("");
   const [prodPrice, setProdPrice] = useState("");
   const [prodStock, setProdStock] = useState("10");
+
+  // Quick Restock (+ Add Stock Quantity) Sheet
+  const [restockProduct, setRestockProduct] = useState<LocalProduct | null>(null);
+  const [restockQty, setRestockQty] = useState("10");
+  const [restocking, setRestocking] = useState(false);
 
   // Custom One-Off Item Sheet
   const [customModalOpen, setCustomModalOpen] = useState(false);
@@ -143,6 +155,36 @@ export default function PosScreen() {
   const cartTotal = cartItems.reduce((sum, i) => sum + i.quantity * i.unitPrice, 0);
   const currency = cartItems[0]?.currency || user?.baseCurrency || "USD";
 
+  const hasCashInput = rail === "Cash" && cashTendered.trim().length > 0;
+  const tenderedNum = Number(cashTendered.replace(/[^0-9.]/g, "")) || 0;
+  const changeDue =
+    rail === "Cash" && tenderedNum > cartTotal
+      ? Number((tenderedNum - cartTotal).toFixed(2))
+      : 0;
+  const cashShortfall =
+    hasCashInput && tenderedNum < cartTotal
+      ? Number((cartTotal - tenderedNum).toFixed(2))
+      : 0;
+  const isExactCash = hasCashInput && Math.abs(tenderedNum - cartTotal) < 0.005;
+
+  const quickCashOptions = (() => {
+    if (cartTotal <= 0) return [];
+    const baseBills = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000];
+    const candidates = new Set<number>();
+    for (const b of baseBills) {
+      if (b > cartTotal) candidates.add(b);
+    }
+    const nextTen = Math.ceil(cartTotal / 10) * 10;
+    const nextFifty = Math.ceil(cartTotal / 50) * 50;
+    const nextHundred = Math.ceil(cartTotal / 100) * 100;
+    if (nextTen > cartTotal) candidates.add(nextTen);
+    if (nextFifty > cartTotal) candidates.add(nextFifty);
+    if (nextHundred > cartTotal) candidates.add(nextHundred);
+    return Array.from(candidates)
+      .sort((a, b) => a - b)
+      .slice(0, 4);
+  })();
+
   const handleAddCustomItem = () => {
     const numPrice = Number(customPrice.replace(/[^0-9.]/g, ""));
     if (!customDesc.trim() || !Number.isFinite(numPrice) || numPrice <= 0) {
@@ -164,7 +206,7 @@ export default function PosScreen() {
   };
 
   const handleCompleteSale = async () => {
-    if (cartItems.length === 0) return;
+    if (cartItems.length === 0 || cashShortfall > 0) return;
     setSaving(true);
     try {
       const soldItems = [...cartItems];
@@ -176,6 +218,9 @@ export default function PosScreen() {
               (c) => c.name.trim().toLowerCase() === buyer.toLowerCase()
             )) || null;
       const isCrmSale = Boolean(matchedClient);
+      const recordedTendered =
+        rail === "Cash" && hasCashInput && tenderedNum >= cartTotal ? tenderedNum : null;
+      const recordedChange = recordedTendered !== null ? changeDue : null;
       const sale = await enqueueOfflinePosSale({
         clientName: buyer,
         clientId: matchedClient?.id || null,
@@ -183,6 +228,8 @@ export default function PosScreen() {
         notes: isCrmSale
           ? `Mobile POS Sale · CRM Customer (${matchedClient!.name})`
           : "Counter / Walk-in Sale (Mobile POS)",
+        cashTendered: recordedTendered,
+        changeGiven: recordedChange,
         currency,
         rail,
         items: soldItems,
@@ -191,21 +238,35 @@ export default function PosScreen() {
       setCustomItems([]);
       setSelectedClientId(null);
       setCustomerName("Walk-in Customer");
+      setCashTendered("");
       setCheckoutOpen(false);
+      const freshProds = await listLocalProducts().catch(() => null);
+      if (freshProds) setProducts(freshProds);
       await refreshLocalCounters();
       if (isOnline) {
         triggerSync().catch(() => {});
       }
 
-      const receiptSummary = `Receipt ${sale.receiptNumber}\nCustomer: ${buyer}\nTotal: ${currency} ${sale.totalAmount.toLocaleString()}\nMethod: ${rail}\nItems:\n${soldItems
+      const cashLines =
+        recordedTendered !== null
+          ? `\nCash Paid: ${currency} ${recordedTendered.toLocaleString()}\nChange Given: ${currency} ${(
+              recordedChange ?? 0
+            ).toLocaleString()}`
+          : "";
+      const receiptSummary = `Receipt ${sale.receiptNumber}\nCustomer: ${buyer}\nTotal: ${currency} ${sale.totalAmount.toLocaleString()}${cashLines}\nMethod: ${rail}\nItems:\n${soldItems
         .map((i) => `• ${i.quantity}x ${i.description} (${currency} ${(i.quantity * i.unitPrice).toLocaleString()})`)
         .join("\n")}\nIssued via DoneAsap`;
+
+      const changeBannerMsg =
+        recordedChange && recordedChange > 0
+          ? `\n\nChange to Give Back: ${currency} ${recordedChange.toLocaleString()}`
+          : "";
 
       Alert.alert(
         "Sale Complete",
         `${sale.receiptNumber} · ${currency} ${sale.totalAmount.toLocaleString()} saved${
           isOnline ? " & syncing." : " offline."
-        }`,
+        }${changeBannerMsg}`,
         [
           {
             text: "Download PDF",
@@ -217,6 +278,8 @@ export default function PosScreen() {
                 currency,
                 rail,
                 orgName: user?.organizationName,
+                cashTendered: recordedTendered,
+                changeGiven: recordedChange,
                 items: soldItems,
               });
             },
@@ -258,51 +321,69 @@ export default function PosScreen() {
     setAddModalOpen(true);
   };
 
+  const openRestock = (prod: LocalProduct) => {
+    setRestockProduct(prod);
+    setRestockQty("10");
+  };
+
+  const handleConfirmRestock = async () => {
+    if (!restockProduct || restocking) return;
+    const addQty = Math.round(Number(restockQty.replace(/[^0-9]/g, "")));
+    if (!Number.isFinite(addQty) || addQty <= 0) {
+      Alert.alert("Invalid Quantity", "Enter a quantity greater than 0 to add.");
+      return;
+    }
+    setRestocking(true);
+    try {
+      await enqueueOfflineProductRestock(restockProduct.id, addQty);
+      const freshProds = await listLocalProducts().catch(() => null);
+      if (freshProds) setProducts(freshProds);
+      setRestockProduct(null);
+      await refreshLocalCounters();
+      if (isOnline) triggerSync().catch(() => {});
+    } catch {
+      Alert.alert("Restock Error", "Could not add stock right now.");
+    } finally {
+      setRestocking(false);
+    }
+  };
+
   const handleSaveProduct = async () => {
     const numPrice = Number(prodPrice.replace(/[^0-9.]/g, ""));
-    const numStock = Number(prodStock.replace(/[^0-9]/g, "")) || 0;
+    const numStock = Math.max(0, Math.round(Number(prodStock.replace(/[^0-9]/g, "")) || 0));
     if (!prodName.trim() || !Number.isFinite(numPrice) || numPrice <= 0) {
       Alert.alert("Required", "Enter product name and unit price > 0.");
       return;
     }
 
-    if (!editingProduct) {
-      await enqueueOfflineProductCreate({
-        name: prodName.trim(),
-        sku: prodSku.trim() || undefined,
-        unitPrice: numPrice,
-        currency: user?.baseCurrency || "USD",
-        stockQuantity: numStock,
-      });
-      setAddModalOpen(false);
-      await refreshLocalCounters();
-      if (isOnline) triggerSync().catch(() => {});
-      return;
-    }
-
-    if (!isOnline || editingProduct.id.startsWith("local_")) {
-      Alert.alert("Sync Required", "Connect online and sync first to edit this product.");
-      return;
-    }
-
     setSavingProduct(true);
     try {
-      const res = await apiFetch(`/api/products/${editingProduct.id}`, {
-        method: "PATCH",
-        body: JSON.stringify({
+      if (!editingProduct) {
+        await enqueueOfflineProductCreate({
           name: prodName.trim(),
           sku: prodSku.trim() || undefined,
           unitPrice: numPrice,
+          currency: user?.baseCurrency || "USD",
           stockQuantity: numStock,
-        }),
-      });
-      if (!res.ok) {
-        Alert.alert("Update Failed", res.error || "Could not update product.");
-        return;
+        });
+      } else {
+        await enqueueOfflineProductUpdate({
+          id: editingProduct.id,
+          name: prodName.trim(),
+          sku: prodSku.trim() || null,
+          unitPrice: numPrice,
+          stockQuantity: numStock,
+          previousStockQuantity: Number(editingProduct.stock_quantity || 0),
+        });
       }
+      const freshProds = await listLocalProducts().catch(() => null);
+      if (freshProds) setProducts(freshProds);
       setAddModalOpen(false);
       setEditingProduct(null);
-      await triggerSync().catch(() => {});
+      await refreshLocalCounters();
+      if (isOnline) triggerSync().catch(() => {});
+    } catch {
+      Alert.alert("Save Failed", "Could not save product changes.");
     } finally {
       setSavingProduct(false);
     }
@@ -446,9 +527,20 @@ export default function PosScreen() {
                         { color: isLow ? "#F87171" : GlassColors.success },
                       ]}
                     >
-                      {item.track_inventory ? `${item.stock_quantity} left` : "Service"}
+                      {item.track_inventory
+                        ? item.stock_quantity <= 0
+                          ? "Out (0)"
+                          : `${item.stock_quantity} left`
+                        : "Service"}
                     </Text>
                   </View>
+                  <Pressable
+                    onPress={() => openRestock(item)}
+                    style={styles.restockMiniBtn}
+                  >
+                    <PackagePlus size={11} color={GlassColors.success} />
+                    <Text style={styles.restockMiniText}>+ Stock</Text>
+                  </Pressable>
                 </View>
               </Pressable>
 
@@ -567,6 +659,79 @@ export default function PosScreen() {
                 ))}
               </View>
 
+              {rail === "Cash" && cartTotal > 0 ? (
+                <View style={{ gap: 8 }}>
+                  <Text style={styles.label}>CASH RECEIVED &amp; CHANGE</Text>
+                  <GlassInput
+                    value={cashTendered}
+                    onChangeText={setCashTendered}
+                    placeholder={`Customer paid (${currency})`}
+                    keyboardType="decimal-pad"
+                  />
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.clientChipsRow}
+                  >
+                    <Pressable
+                      onPress={() => setCashTendered(String(cartTotal))}
+                      style={[
+                        styles.clientChip,
+                        isExactCash && styles.exactChipActive,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.clientChipText,
+                          isExactCash && styles.clientChipTextActive,
+                        ]}
+                      >
+                        Exact ({currency} {cartTotal.toLocaleString()})
+                      </Text>
+                    </Pressable>
+                    {quickCashOptions.map((amt) => (
+                      <Pressable
+                        key={amt}
+                        onPress={() => setCashTendered(String(amt))}
+                        style={[
+                          styles.clientChip,
+                          tenderedNum === amt && styles.clientChipActive,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.clientChipText,
+                            tenderedNum === amt && styles.clientChipTextActive,
+                          ]}
+                        >
+                          {currency} {amt.toLocaleString()}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </ScrollView>
+
+                  {changeDue > 0 ? (
+                    <View style={styles.changeBanner}>
+                      <Text style={styles.changeBannerLabel}>CHANGE TO GIVE BACK</Text>
+                      <Text style={styles.changeBannerVal}>
+                        {currency} {changeDue.toLocaleString()}
+                      </Text>
+                    </View>
+                  ) : isExactCash ? (
+                    <View style={styles.exactBanner}>
+                      <Text style={styles.exactBannerText}>Exact cash received · No change due</Text>
+                    </View>
+                  ) : cashShortfall > 0 ? (
+                    <View style={styles.shortfallBanner}>
+                      <Text style={styles.shortfallLabel}>CUSTOMER SHORT BY</Text>
+                      <Text style={styles.shortfallVal}>
+                        {currency} {cashShortfall.toLocaleString()}
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
+              ) : null}
+
               <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
                 <Text style={styles.label}>CUSTOMER (WALK-IN OR CRM)</Text>
                 <Text
@@ -638,14 +803,16 @@ export default function PosScreen() {
                 placeholder="Walk-in or CRM customer name"
               />
 
-              <GlassButton onPress={handleCompleteSale} disabled={saving}>
+              <GlassButton onPress={handleCompleteSale} disabled={saving || cashShortfall > 0}>
                 {saving ? (
                   <ActivityIndicator color={GlassColors.accentDark} />
                 ) : (
                   <>
                     <CheckCircle2 size={16} color={GlassColors.accentDark} />
                     <Text style={styles.checkoutText}>
-                      Complete Sale · {currency} {cartTotal.toLocaleString()}
+                      {cashShortfall > 0
+                        ? `Collect ${currency} ${cashShortfall.toLocaleString()} More`
+                        : `Complete Sale · ${currency} ${cartTotal.toLocaleString()}`}
                     </Text>
                   </>
                 )}
@@ -722,6 +889,23 @@ export default function PosScreen() {
                 placeholder="Stock Quantity"
                 keyboardType="number-pad"
               />
+              <View style={{ gap: 6 }}>
+                <Text style={styles.label}>QUICK ADD QUANTITY</Text>
+                <View style={styles.quickStockRow}>
+                  {[1, 5, 10, 25, 50, 100].map((inc) => (
+                    <Pressable
+                      key={inc}
+                      onPress={() => {
+                        const curr = Math.max(0, Math.round(Number(prodStock) || 0));
+                        setProdStock(String(curr + inc));
+                      }}
+                      style={styles.quickStockChip}
+                    >
+                      <Text style={styles.quickStockChipText}>+{inc}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
               <GlassButton
                 onPress={handleSaveProduct}
                 disabled={savingProduct}
@@ -746,6 +930,91 @@ export default function PosScreen() {
                 </GlassButton>
               ) : null}
             </ScrollView>
+          </GlassSheet>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Quick Restock (+ Add Stock Quantity) Modal */}
+      <Modal
+        visible={Boolean(restockProduct)}
+        transparent
+        animationType="slide"
+        onRequestClose={() => {
+          if (!restocking) setRestockProduct(null);
+        }}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={styles.modalBackdrop}
+        >
+          <GlassSheet>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Add Stock Quantity</Text>
+              <GlassPill
+                onPress={() => !restocking && setRestockProduct(null)}
+                style={styles.closePill}
+              >
+                <X size={16} color={GlassColors.text} />
+              </GlassPill>
+            </View>
+            {restockProduct ? (
+              <View style={{ gap: 12 }}>
+                <GlassCard variant="clear" radius={16} style={styles.restockSummary}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.prodName} numberOfLines={1}>
+                      {restockProduct.name}
+                    </Text>
+                    <Text style={styles.subtitle}>
+                      Current stock: {restockProduct.stock_quantity}
+                    </Text>
+                  </View>
+                  <View style={{ alignItems: "flex-end" }}>
+                    <Text style={styles.label}>NEW TOTAL</Text>
+                    <Text style={styles.changeBannerVal}>
+                      {restockProduct.stock_quantity +
+                        Math.max(0, Math.round(Number(restockQty.replace(/[^0-9]/g, "")) || 0))}
+                    </Text>
+                  </View>
+                </GlassCard>
+
+                <GlassInput
+                  value={restockQty}
+                  onChangeText={setRestockQty}
+                  placeholder="Quantity to add"
+                  keyboardType="number-pad"
+                />
+
+                <View style={styles.quickStockRow}>
+                  {[1, 5, 10, 25, 50, 100].map((q) => (
+                    <Pressable
+                      key={q}
+                      onPress={() => setRestockQty(String(q))}
+                      style={[
+                        styles.quickStockChip,
+                        restockQty === String(q) && styles.quickStockChipActive,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.quickStockChipText,
+                          restockQty === String(q) && styles.clientChipTextActive,
+                        ]}
+                      >
+                        +{q}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+
+                <GlassButton onPress={handleConfirmRestock} disabled={restocking}>
+                  {restocking ? (
+                    <ActivityIndicator color={GlassColors.accentDark} />
+                  ) : (
+                    <Text style={styles.checkoutText}>Add Stock</Text>
+                  )}
+                </GlassButton>
+              </View>
+            ) : null}
           </GlassSheet>
         </KeyboardAvoidingView>
       </Modal>
@@ -834,6 +1103,72 @@ const styles = StyleSheet.create({
     borderColor: "rgba(248, 113, 113, 0.35)",
   },
   stockPillText: { fontSize: 10.5, fontWeight: "700" },
+  restockMiniBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+    backgroundColor: "rgba(52, 211, 153, 0.14)",
+    borderWidth: 1,
+    borderColor: "rgba(52, 211, 153, 0.35)",
+  },
+  restockMiniText: { color: GlassColors.success, fontSize: 10.5, fontWeight: "800" },
+  exactChipActive: { backgroundColor: GlassColors.success, borderColor: GlassColors.success },
+  changeBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderRadius: 14,
+    backgroundColor: "rgba(52, 211, 153, 0.15)",
+    borderWidth: 1,
+    borderColor: "rgba(52, 211, 153, 0.42)",
+  },
+  changeBannerLabel: { color: GlassColors.success, fontSize: 10.5, fontWeight: "800", letterSpacing: 0.7 },
+  changeBannerVal: { color: GlassColors.success, fontSize: 18, fontWeight: "900" },
+  exactBanner: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 12,
+    backgroundColor: "rgba(52, 211, 153, 0.1)",
+    borderWidth: 1,
+    borderColor: "rgba(52, 211, 153, 0.3)",
+  },
+  exactBannerText: { color: GlassColors.success, fontSize: 12, fontWeight: "700", textAlign: "center" },
+  shortfallBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 14,
+    backgroundColor: "rgba(248, 113, 113, 0.15)",
+    borderWidth: 1,
+    borderColor: "rgba(248, 113, 113, 0.42)",
+  },
+  shortfallLabel: { color: "#F87171", fontSize: 10.5, fontWeight: "800", letterSpacing: 0.7 },
+  shortfallVal: { color: "#F87171", fontSize: 16, fontWeight: "900" },
+  quickStockRow: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  quickStockChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 10,
+    backgroundColor: "rgba(52, 211, 153, 0.12)",
+    borderWidth: 1,
+    borderColor: "rgba(52, 211, 153, 0.32)",
+  },
+  quickStockChipActive: { backgroundColor: GlassColors.success, borderColor: GlassColors.success },
+  quickStockChipText: { color: GlassColors.success, fontSize: 12, fontWeight: "800" },
+  restockSummary: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    padding: 13,
+    gap: 10,
+  },
   qtyControls: { flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0 },
   qtyBtn: {
     width: 32,

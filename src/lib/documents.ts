@@ -82,6 +82,8 @@ export async function downloadLocalReceiptPdf(params: {
   rail?: string | null;
   createdAt?: string | null;
   orgName?: string | null;
+  cashTendered?: number | null;
+  changeGiven?: number | null;
   items?: Array<{ description?: string; quantity?: number; unitPrice?: number }>;
 }): Promise<void> {
   try {
@@ -141,6 +143,23 @@ export async function downloadLocalReceiptPdf(params: {
     <span>Total Paid</span>
     <span>${escapeHtml(params.currency)} ${Number(params.amount || 0).toLocaleString()}</span>
   </div>
+  ${
+    typeof params.cashTendered === "number" && params.cashTendered > 0
+      ? `<div style="margin-top:10px;padding-top:10px;border-top:1px dashed #d1d5db;font-size:13px;color:#374151;line-height:1.7;">
+          <div style="display:flex;justify-content:space-between;">
+            <span>Cash Paid</span>
+            <strong>${escapeHtml(params.currency)} ${params.cashTendered.toLocaleString()}</strong>
+          </div>
+          <div style="display:flex;justify-content:space-between;color:#047857;">
+            <span><strong>Change Given</strong></span>
+            <strong>${escapeHtml(params.currency)} ${Math.max(
+              0,
+              Number(params.changeGiven ?? Math.max(0, params.cashTendered - Number(params.amount || 0)))
+            ).toLocaleString()}</strong>
+          </div>
+        </div>`
+      : ""
+  }
   <div class="footer">Issued via DoneAsap Business OS</div>
 </body>
 </html>`;

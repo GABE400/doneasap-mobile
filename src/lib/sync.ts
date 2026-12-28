@@ -79,6 +79,8 @@ export async function enqueueOfflinePosSale(input: {
   clientId?: string | null;
   saleChannel?: SaleChannel;
   notes?: string | null;
+  cashTendered?: number | null;
+  changeGiven?: number | null;
   currency: string;
   rail: string;
   items: Array<{ productId?: string; description: string; quantity: number; unitPrice: number }>;
@@ -89,13 +91,30 @@ export async function enqueueOfflinePosSale(input: {
   const receiptNumber = `RCP-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
   const totalAmount = input.items.reduce((sum, i) => sum + i.quantity * i.unitPrice, 0);
   const now = new Date().toISOString();
+  const cleanCurrency = input.currency.toUpperCase();
   const saleChannel: SaleChannel =
     input.saleChannel || (input.clientId ? "crm" : "pos");
-  const saleNotes =
+  const hasCashTendered =
+    typeof input.cashTendered === "number" &&
+    Number.isFinite(input.cashTendered) &&
+    input.cashTendered > 0;
+  const cleanChange =
+    typeof input.changeGiven === "number" &&
+    Number.isFinite(input.changeGiven) &&
+    input.changeGiven > 0
+      ? Number(input.changeGiven.toFixed(2))
+      : 0;
+  const cashNoteSuffix = hasCashTendered
+    ? ` · Cash Paid: ${cleanCurrency} ${input.cashTendered!.toLocaleString()}${
+        cleanChange > 0 ? ` · Change: ${cleanCurrency} ${cleanChange.toLocaleString()}` : ""
+      }`
+    : "";
+  const baseNotes =
     input.notes ||
     (saleChannel === "crm"
       ? "Mobile POS Sale (CRM Customer)"
       : "Counter / Walk-in Sale (Mobile POS)");
+  const saleNotes = `${baseNotes}${cashNoteSuffix}`;
 
   await db.runAsync(
     `INSERT INTO receipts (id, receipt_number, client_name, client_id, amount, currency, rail, status, sale_channel, notes, items_json, created_at)
@@ -106,7 +125,7 @@ export async function enqueueOfflinePosSale(input: {
       input.clientName || "Walk-in Customer",
       input.clientId || null,
       totalAmount,
-      input.currency.toUpperCase(),
+      cleanCurrency,
       input.rail || "Cash / POS",
       saleChannel,
       saleNotes,
@@ -117,11 +136,13 @@ export async function enqueueOfflinePosSale(input: {
 
   for (const item of input.items) {
     if (!item.productId) continue;
+    const qty = Math.abs(Math.round(Number(item.quantity || 0)));
+    if (qty <= 0) continue;
     await db.runAsync(
       `UPDATE products
-       SET stock_quantity = MAX(0, stock_quantity - ?), updated_at = ?
-       WHERE id = ? AND track_inventory = 1`,
-      [item.quantity, now, item.productId]
+       SET stock_quantity = MAX(0, COALESCE(stock_quantity, 0) - ?), updated_at = ?
+       WHERE id = ? AND COALESCE(track_inventory, 1) = 1`,
+      [qty, now, item.productId]
     );
   }
 
@@ -137,7 +158,7 @@ export async function enqueueOfflinePosSale(input: {
         saleChannel,
         notes: saleNotes,
         amount: totalAmount,
-        currency: input.currency.toUpperCase(),
+        currency: cleanCurrency,
         rail: input.rail || "Cash / POS",
         items: input.items,
         localTempId: localReceiptId,
@@ -199,6 +220,97 @@ export async function enqueueOfflineProductCreate(input: {
   );
 
   return prodId;
+}
+
+export async function enqueueOfflineProductRestock(
+  productId: string,
+  addQty: number
+): Promise<number | null> {
+  const delta = Math.round(Number(addQty || 0));
+  if (!productId || !Number.isFinite(delta) || delta === 0) return null;
+
+  const db = await getLocalDb();
+  const now = new Date().toISOString();
+  const mutationId = `mut_stk_${generateUuid()}`;
+
+  await db.runAsync(
+    `UPDATE products
+     SET stock_quantity = MAX(0, COALESCE(stock_quantity, 0) + ?),
+         track_inventory = CASE WHEN ? > 0 THEN 1 ELSE COALESCE(track_inventory, 1) END,
+         updated_at = ?
+     WHERE id = ?`,
+    [delta, delta, now, productId]
+  );
+
+  await db.runAsync(
+    `INSERT INTO pending_mutations (client_mutation_id, entity, operation, payload_json, created_at)
+     VALUES (?, 'products', 'stock_delta', ?, ?)`,
+    [mutationId, JSON.stringify({ id: productId, delta }), now]
+  );
+
+  const row = await db.getFirstAsync<{ stock_quantity: number }>(
+    `SELECT stock_quantity FROM products WHERE id = ? LIMIT 1`,
+    [productId]
+  );
+  return row ? Number(row.stock_quantity || 0) : null;
+}
+
+export async function enqueueOfflineProductUpdate(input: {
+  id: string;
+  name: string;
+  sku?: string | null;
+  unitPrice: number;
+  stockQuantity: number;
+  previousStockQuantity: number;
+}): Promise<void> {
+  const db = await getLocalDb();
+  const now = new Date().toISOString();
+  const cleanStock = Math.max(0, Math.round(Number(input.stockQuantity || 0)));
+  const cleanPrev = Math.max(0, Math.round(Number(input.previousStockQuantity || 0)));
+  const delta = cleanStock - cleanPrev;
+
+  await db.runAsync(
+    `UPDATE products
+     SET name = ?, sku = ?, unit_price = ?, stock_quantity = ?, track_inventory = 1, updated_at = ?
+     WHERE id = ?`,
+    [
+      input.name.trim(),
+      input.sku?.trim() || null,
+      Number(input.unitPrice || 0),
+      cleanStock,
+      now,
+      input.id,
+    ]
+  );
+
+  await db.runAsync(
+    `INSERT INTO pending_mutations (client_mutation_id, entity, operation, payload_json, created_at)
+     VALUES (?, 'products', 'update', ?, ?)`,
+    [
+      `mut_prdupd_${generateUuid()}`,
+      JSON.stringify({
+        id: input.id,
+        name: input.name.trim(),
+        sku: input.sku?.trim() || null,
+        unitPrice: Number(input.unitPrice || 0),
+        trackInventory: true,
+        ...(delta === 0 ? { stockQuantity: cleanStock } : {}),
+      }),
+      now,
+    ]
+  );
+
+  if (delta !== 0) {
+    await db.runAsync(
+      `INSERT INTO pending_mutations (client_mutation_id, entity, operation, payload_json, created_at)
+       VALUES (?, 'products', 'stock_delta', ?, ?)`,
+      [
+        `mut_stk_${generateUuid()}`,
+        JSON.stringify({ id: input.id, delta }),
+        new Date(Date.now() + 1).toISOString(),
+      ]
+    );
+  }
 }
 
 export async function enqueueOfflineExpenseCreate(input: {
@@ -513,7 +625,53 @@ export async function syncWithServer(): Promise<SyncRunSummary> {
     );
   }
 
+  // Protect any still-pending local stock deductions, restocks, or edits from being overwritten on pull
+  const remainingPending = await db.getAllAsync<PendingMutationRow>(
+    `SELECT * FROM pending_mutations ORDER BY created_at ASC LIMIT 200`
+  );
+  const pendingStockDeltaByProduct = new Map<string, number>();
+  const pendingEditedProductIds = new Set<string>();
+
+  for (const m of remainingPending) {
+    try {
+      const payload = JSON.parse(m.payload_json);
+      if (m.entity === "pos_sale" && m.operation === "create" && Array.isArray(payload.items)) {
+        for (const it of payload.items) {
+          const pid = String(it?.productId || it?.product_id || "").trim();
+          const qty = Math.abs(Math.round(Number(it?.quantity ?? it?.qty ?? 0)));
+          if (pid && qty > 0) {
+            pendingStockDeltaByProduct.set(pid, (pendingStockDeltaByProduct.get(pid) || 0) - qty);
+          }
+        }
+      } else if (m.entity === "products" && m.operation === "stock_delta") {
+        const pid = String(payload?.id || "").trim();
+        const delta = Math.round(Number(payload?.delta ?? 0));
+        if (pid && Number.isFinite(delta) && delta !== 0) {
+          pendingStockDeltaByProduct.set(pid, (pendingStockDeltaByProduct.get(pid) || 0) + delta);
+        }
+      } else if (
+        m.entity === "products" &&
+        (m.operation === "create" || m.operation === "update")
+      ) {
+        const pid = String(payload?.id || "").trim();
+        if (pid) pendingEditedProductIds.add(pid);
+      }
+    } catch {
+      // ignore malformed pending mutation JSON
+    }
+  }
+
   for (const p of products) {
+    const pid = String(p.id);
+    if (pendingEditedProductIds.has(pid)) {
+      continue;
+    }
+    const serverStock = Number(p.stock_quantity ?? p.stockQuantity ?? 0);
+    const pendingDelta = pendingStockDeltaByProduct.get(pid) || 0;
+    const effectiveStock = Math.max(0, serverStock + pendingDelta);
+    const trackInv =
+      p.track_inventory === false || p.track_inventory === 0 || p.trackInventory === false ? 0 : 1;
+
     await db.runAsync(
       `INSERT INTO products (
          id, sku, name, description, category, unit_price, cost_price, currency,
@@ -533,7 +691,7 @@ export async function syncWithServer(): Promise<SyncRunSummary> {
          unit_label = excluded.unit_label,
          updated_at = excluded.updated_at`,
       [
-        String(p.id),
+        pid,
         p.sku ?? null,
         String(p.name || ""),
         p.description ?? null,
@@ -541,8 +699,8 @@ export async function syncWithServer(): Promise<SyncRunSummary> {
         Number(p.unit_price ?? 0),
         Number(p.cost_price ?? 0),
         String(p.currency || "USD"),
-        p.track_inventory ? 1 : 0,
-        Number(p.stock_quantity ?? 0),
+        trackInv,
+        effectiveStock,
         Number(p.low_stock_threshold ?? 5),
         String(p.unit_label || "unit"),
         p.updated_at || p.created_at || null,

@@ -83,10 +83,32 @@ export default function ReceiptsScreen() {
     }
   };
 
+  const parseCashFromNotes = (
+    notes?: string | null,
+    amount = 0
+  ): { cashTendered: number | null; changeGiven: number | null } => {
+    if (!notes) return { cashTendered: null, changeGiven: null };
+    const cashMatch = notes.match(/Cash Paid:\s*[A-Z]{2,5}\s*([\d,]+(?:\.\d+)?)/i);
+    const changeMatch = notes.match(/Change:\s*[A-Z]{2,5}\s*([\d,]+(?:\.\d+)?)/i);
+    const parsedCash = cashMatch ? Number(cashMatch[1].replace(/,/g, "")) : null;
+    const parsedChange = changeMatch ? Number(changeMatch[1].replace(/,/g, "")) : null;
+    if (parsedCash === null || !Number.isFinite(parsedCash)) {
+      return { cashTendered: null, changeGiven: null };
+    }
+    return {
+      cashTendered: parsedCash,
+      changeGiven:
+        parsedChange !== null && Number.isFinite(parsedChange)
+          ? parsedChange
+          : Math.max(0, Number((parsedCash - amount).toFixed(2))),
+    };
+  };
+
   const handleDownload = async (r: LocalReceipt) => {
     setDownloading(true);
     try {
       if (r.id.startsWith("local_") || !isOnline) {
+        const cashInfo = parseCashFromNotes(r.notes, Number(r.amount || 0));
         await downloadLocalReceiptPdf({
           receiptNumber: r.receipt_number,
           clientName: r.client_name,
@@ -95,6 +117,8 @@ export default function ReceiptsScreen() {
           rail: r.rail,
           createdAt: r.created_at,
           orgName: user?.organizationName,
+          cashTendered: cashInfo.cashTendered,
+          changeGiven: cashInfo.changeGiven,
           items: parseReceiptItems(r.items_json),
         });
       } else {
