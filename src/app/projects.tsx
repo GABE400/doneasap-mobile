@@ -59,6 +59,13 @@ interface ProjectTask {
   assignee?: { name?: string };
 }
 
+interface TeamMemberOption {
+  userId: string;
+  name: string;
+  email?: string;
+  role?: string;
+}
+
 const NEXT_STATUS: Record<string, string> = {
   backlog: "in_progress",
   todo: "in_progress",
@@ -86,8 +93,10 @@ export default function ProjectsScreen() {
   const [selectedProject, setSelectedProject] = useState<ProjectItem | null>(null);
   const [tasks, setTasks] = useState<ProjectTask[]>([]);
   const [loadingTasks, setLoadingTasks] = useState(false);
+  const [teamMembers, setTeamMembers] = useState<TeamMemberOption[]>([]);
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [newTaskPriority, setNewTaskPriority] = useState<"low" | "medium" | "high">("medium");
+  const [newTaskAssigneeId, setNewTaskAssigneeId] = useState<string | null>(null);
   const [addingTask, setAddingTask] = useState(false);
 
   const loadProjects = useCallback(async () => {
@@ -97,10 +106,24 @@ export default function ProjectsScreen() {
     }
     setLoading(true);
     try {
-      const res = await apiFetch<{ projects?: ProjectItem[]; canManage?: boolean }>("/api/projects");
-      if (res.ok && res.data) {
-        setProjects(Array.isArray(res.data.projects) ? res.data.projects : []);
-        setCanManage(Boolean(res.data.canManage));
+      const [projRes, teamRes] = await Promise.all([
+        apiFetch<{ projects?: ProjectItem[]; canManage?: boolean }>("/api/projects"),
+        apiFetch<{ members?: Array<{ user_id?: string; userId?: string; id?: string; name?: string; email?: string; role?: string }> }>("/api/team"),
+      ]);
+      if (projRes.ok && projRes.data) {
+        setProjects(Array.isArray(projRes.data.projects) ? projRes.data.projects : []);
+        setCanManage(Boolean(projRes.data.canManage));
+      }
+      if (teamRes.ok && Array.isArray(teamRes.data?.members)) {
+        const opts: TeamMemberOption[] = teamRes.data.members
+          .map((m) => ({
+            userId: String(m.userId || m.user_id || m.id || ""),
+            name: String(m.name || m.email || "Teammate"),
+            email: m.email,
+            role: m.role,
+          }))
+          .filter((m) => Boolean(m.userId));
+        setTeamMembers(opts);
       }
     } finally {
       setLoading(false);
@@ -171,6 +194,7 @@ export default function ProjectsScreen() {
           title: newTaskTitle.trim(),
           priority: newTaskPriority,
           status: "backlog",
+          ...(newTaskAssigneeId ? { assigneeUserId: newTaskAssigneeId } : {}),
         }),
       });
       if (!res.ok) {
@@ -178,6 +202,7 @@ export default function ProjectsScreen() {
         return;
       }
       setNewTaskTitle("");
+      setNewTaskAssigneeId(null);
       await Promise.all([loadTasks(selectedProject.id), loadProjects()]);
     } finally {
       setAddingTask(false);
@@ -514,6 +539,53 @@ export default function ProjectsScreen() {
                     </Pressable>
                   ))}
                 </View>
+                {teamMembers.length > 0 ? (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{ gap: 6 }}
+                  >
+                    <Pressable
+                      onPress={() => setNewTaskAssigneeId(null)}
+                      style={[
+                        styles.prioChip,
+                        !newTaskAssigneeId && styles.prioChipActive,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.prioText,
+                          !newTaskAssigneeId && styles.prioTextActive,
+                        ]}
+                      >
+                        UNASSIGNED
+                      </Text>
+                    </Pressable>
+                    {teamMembers.map((member) => {
+                      const selected = newTaskAssigneeId === member.userId;
+                      return (
+                        <Pressable
+                          key={member.userId}
+                          onPress={() => setNewTaskAssigneeId(member.userId)}
+                          style={[
+                            styles.prioChip,
+                            selected && styles.prioChipActive,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.prioText,
+                              selected && styles.prioTextActive,
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {member.name}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                ) : null}
                 <View style={styles.addTaskRow}>
                   <View style={{ flex: 1 }}>
                     <GlassInput

@@ -46,6 +46,7 @@ export default function ReceiptsScreen() {
   const { user, isOnline, syncVersion, triggerSync, refreshLocalCounters } = useAuth();
   const [receipts, setReceipts] = useState<LocalReceipt[]>([]);
   const [search, setSearch] = useState("");
+  const [visibleCount, setVisibleCount] = useState(30);
   const [selected, setSelected] = useState<LocalReceipt | null>(null);
   const [editClient, setEditClient] = useState("");
   const [editRail, setEditRail] = useState("");
@@ -54,7 +55,7 @@ export default function ReceiptsScreen() {
   const [downloading, setDownloading] = useState(false);
 
   useEffect(() => {
-    listLocalReceipts(200).then(setReceipts).catch(() => {});
+    listLocalReceipts(2000).then(setReceipts).catch(() => {});
   }, [syncVersion]);
 
   const filtered = receipts.filter(
@@ -63,6 +64,8 @@ export default function ReceiptsScreen() {
       r.receipt_number.toLowerCase().includes(search.toLowerCase()) ||
       (r.rail || "").toLowerCase().includes(search.toLowerCase())
   );
+  const visibleReceipts = filtered.slice(0, visibleCount);
+  const remainingReceipts = Math.max(0, filtered.length - visibleReceipts.length);
 
   const openReceipt = (r: LocalReceipt) => {
     setSelected(r);
@@ -224,17 +227,33 @@ export default function ReceiptsScreen() {
         </View>
         <GlassInput
           value={search}
-          onChangeText={setSearch}
+          onChangeText={(val) => {
+            setSearch(val);
+            setVisibleCount(30);
+          }}
           placeholder="Search receipt #, client, or payment rail..."
           style={styles.search}
         />
       </View>
 
       <FlatList
-        data={filtered}
+        data={visibleReceipts}
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.list}
         showsVerticalScrollIndicator={false}
+        ListFooterComponent={
+          remainingReceipts > 0 ? (
+            <GlassButton
+              variant="secondary"
+              onPress={() => setVisibleCount((c) => c + 30)}
+              style={{ marginTop: 4, paddingVertical: 10 }}
+            >
+              <Text style={styles.secondaryBtnText}>
+                Load More ({visibleReceipts.length} of {filtered.length} shown)
+              </Text>
+            </GlassButton>
+          ) : undefined
+        }
         ListEmptyComponent={
           <GlassCard variant="clear" radius={20} style={styles.emptyBox}>
             <Text style={styles.emptyText}>No matching receipts found.</Text>

@@ -174,6 +174,7 @@ export async function enqueueOfflineProductCreate(input: {
   name: string;
   sku?: string;
   unitPrice: number;
+  costPrice?: number;
   currency: string;
   stockQuantity: number;
   category?: string;
@@ -182,18 +183,20 @@ export async function enqueueOfflineProductCreate(input: {
   const mutationId = `mut_prd_${generateUuid()}`;
   const prodId = `PRD-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
   const now = new Date().toISOString();
+  const cleanCost = Math.max(0, Number(input.costPrice || 0));
 
   await db.runAsync(
     `INSERT INTO products (
        id, sku, name, category, unit_price, cost_price, currency,
        track_inventory, stock_quantity, low_stock_threshold, unit_label, updated_at
-     ) VALUES (?, ?, ?, ?, ?, 0, ?, 1, ?, 5, 'unit', ?)`,
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, 5, 'unit', ?)`,
     [
       prodId,
       input.sku?.trim() || null,
       input.name.trim(),
       input.category?.trim() || "General",
       Number(input.unitPrice || 0),
+      cleanCost,
       input.currency.toUpperCase(),
       Math.max(0, Math.round(Number(input.stockQuantity || 0))),
       now,
@@ -211,6 +214,7 @@ export async function enqueueOfflineProductCreate(input: {
         sku: input.sku?.trim() || undefined,
         category: input.category?.trim() || "General",
         unitPrice: Number(input.unitPrice || 0),
+        costPrice: cleanCost,
         currency: input.currency.toUpperCase(),
         trackInventory: true,
         stockQuantity: Math.max(0, Math.round(Number(input.stockQuantity || 0))),
@@ -260,6 +264,7 @@ export async function enqueueOfflineProductUpdate(input: {
   name: string;
   sku?: string | null;
   unitPrice: number;
+  costPrice?: number;
   stockQuantity: number;
   previousStockQuantity: number;
 }): Promise<void> {
@@ -267,16 +272,18 @@ export async function enqueueOfflineProductUpdate(input: {
   const now = new Date().toISOString();
   const cleanStock = Math.max(0, Math.round(Number(input.stockQuantity || 0)));
   const cleanPrev = Math.max(0, Math.round(Number(input.previousStockQuantity || 0)));
+  const cleanCost = Math.max(0, Number(input.costPrice || 0));
   const delta = cleanStock - cleanPrev;
 
   await db.runAsync(
     `UPDATE products
-     SET name = ?, sku = ?, unit_price = ?, stock_quantity = ?, track_inventory = 1, updated_at = ?
+     SET name = ?, sku = ?, unit_price = ?, cost_price = ?, stock_quantity = ?, track_inventory = 1, updated_at = ?
      WHERE id = ?`,
     [
       input.name.trim(),
       input.sku?.trim() || null,
       Number(input.unitPrice || 0),
+      cleanCost,
       cleanStock,
       now,
       input.id,
@@ -293,6 +300,7 @@ export async function enqueueOfflineProductUpdate(input: {
         name: input.name.trim(),
         sku: input.sku?.trim() || null,
         unitPrice: Number(input.unitPrice || 0),
+        costPrice: cleanCost,
         trackInventory: true,
         ...(delta === 0 ? { stockQuantity: cleanStock } : {}),
       }),

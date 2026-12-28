@@ -40,6 +40,118 @@ interface ComposioApp {
   accountIdentifier?: string | null;
 }
 
+// Instant 0ms curated catalog so the screen never flashes an empty spinner on cold open
+const DEFAULT_COMPOSIO_APPS: ComposioApp[] = [
+  {
+    slug: "gmail",
+    name: "Gmail",
+    category: "email",
+    description:
+      "Send client invoices, quote follow-ups, and payment confirmations directly from your business email.",
+    isConnected: false,
+    status: "NOT_CONNECTED",
+  },
+  {
+    slug: "outlook",
+    name: "Microsoft Outlook",
+    category: "email",
+    description:
+      "Connect Microsoft 365 Exchange and Outlook to send corporate invoices and schedule executive meetings.",
+    isConnected: false,
+    status: "NOT_CONNECTED",
+  },
+  {
+    slug: "googledocs",
+    name: "Google Docs",
+    category: "docs",
+    description:
+      "Generate live Google Docs for contracts, Statements of Work (SOW), executive briefs, and project scopes.",
+    isConnected: false,
+    status: "NOT_CONNECTED",
+  },
+  {
+    slug: "googlesheets",
+    name: "Google Sheets",
+    category: "docs",
+    description:
+      "Stream cleared revenue, expense items, and tax ledger records into live Google Sheets workbooks.",
+    isConnected: false,
+    status: "NOT_CONNECTED",
+  },
+  {
+    slug: "notion",
+    name: "Notion",
+    category: "docs",
+    description:
+      "Sync client relationship records, deal pipelines, and contracts directly into your Notion workspace databases.",
+    isConnected: false,
+    status: "NOT_CONNECTED",
+  },
+  {
+    slug: "facebook",
+    name: "Meta Ads & Pages",
+    category: "advertising",
+    description:
+      "Manage Facebook & Instagram campaigns, launch retargeting ads, and publish business announcements.",
+    isConnected: false,
+    status: "NOT_CONNECTED",
+  },
+  {
+    slug: "linkedin",
+    name: "LinkedIn Ads & Feed",
+    category: "advertising",
+    description:
+      "Run B2B targeted sponsored updates, promote case studies, and share executive thought leadership.",
+    isConnected: false,
+    status: "NOT_CONNECTED",
+  },
+  {
+    slug: "twitter",
+    name: "X (formerly Twitter)",
+    category: "advertising",
+    description:
+      "Publish promotional tweets, launch product releases, and engage with enterprise communities.",
+    isConnected: false,
+    status: "NOT_CONNECTED",
+  },
+  {
+    slug: "slack",
+    name: "Slack",
+    category: "messaging",
+    description:
+      "Broadcast instant channel alerts when invoices are cleared, quotes are approved, or contracts are signed.",
+    isConnected: false,
+    status: "NOT_CONNECTED",
+  },
+  {
+    slug: "discord",
+    name: "Discord",
+    category: "messaging",
+    description:
+      "Post real-time system alerts, client onboarding notifications, and team updates to your Discord server.",
+    isConnected: false,
+    status: "NOT_CONNECTED",
+  },
+  {
+    slug: "hubspot",
+    name: "HubSpot",
+    category: "crm",
+    description:
+      "Two-way synchronization for client contact information, company accounts, and pipeline deal stages.",
+    isConnected: false,
+    status: "NOT_CONNECTED",
+  },
+  {
+    slug: "github",
+    name: "GitHub",
+    category: "crm",
+    description:
+      "Connect your engineering repos to automatically create issues for custom client development tasks.",
+    isConnected: false,
+    status: "NOT_CONNECTED",
+  },
+];
+
 interface ComposioLog {
   id: string;
   appName?: string;
@@ -55,23 +167,26 @@ export default function IntegrationsScreen() {
   const router = useRouter();
   const { isOnline } = useAuth();
   const [tab, setTab] = useState<"apps" | "logs">("apps");
-  const [apps, setApps] = useState<ComposioApp[]>([]);
+  const [apps, setApps] = useState<ComposioApp[]>(DEFAULT_COMPOSIO_APPS);
   const [logs, setLogs] = useState<ComposioLog[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [busySlug, setBusySlug] = useState<string | null>(null);
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (isPullRefresh = false) => {
     if (!isOnline) {
       setLoading(false);
+      setRefreshing(false);
       return;
     }
-    setLoading(true);
+    if (isPullRefresh) setRefreshing(true);
+    else setLoading(true);
     try {
       const [appsRes, logsRes] = await Promise.all([
         apiFetch<{ apps?: ComposioApp[] }>("/api/composio/apps"),
         apiFetch<{ logs?: ComposioLog[] }>("/api/composio/logs?limit=25"),
       ]);
-      if (appsRes.ok && Array.isArray(appsRes.data?.apps)) {
+      if (appsRes.ok && Array.isArray(appsRes.data?.apps) && appsRes.data.apps.length > 0) {
         setApps(appsRes.data.apps);
       }
       if (logsRes.ok && Array.isArray(logsRes.data?.logs)) {
@@ -79,6 +194,7 @@ export default function IntegrationsScreen() {
       }
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, [isOnline]);
 
@@ -212,8 +328,8 @@ export default function IntegrationsScreen() {
           showsVerticalScrollIndicator={false}
           refreshControl={
             <RefreshControl
-              refreshing={loading}
-              onRefresh={loadData}
+              refreshing={refreshing}
+              onRefresh={() => loadData(true)}
               tintColor={GlassColors.accent}
             />
           }
@@ -305,8 +421,8 @@ export default function IntegrationsScreen() {
           showsVerticalScrollIndicator={false}
           refreshControl={
             <RefreshControl
-              refreshing={loading}
-              onRefresh={loadData}
+              refreshing={refreshing}
+              onRefresh={() => loadData(true)}
               tintColor={GlassColors.accent}
             />
           }

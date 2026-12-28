@@ -251,7 +251,7 @@ export async function listLocalProducts(): Promise<LocalProduct[]> {
   return db.getAllAsync<LocalProduct>(`SELECT * FROM products ORDER BY name ASC`);
 }
 
-export async function listLocalReceipts(limit = 50): Promise<LocalReceipt[]> {
+export async function listLocalReceipts(limit = 500): Promise<LocalReceipt[]> {
   const db = await getLocalDb();
   return db.getAllAsync<LocalReceipt>(
     `SELECT * FROM receipts ORDER BY created_at DESC LIMIT ?`,
@@ -259,7 +259,7 @@ export async function listLocalReceipts(limit = 50): Promise<LocalReceipt[]> {
   );
 }
 
-export async function listLocalInvoices(limit = 60): Promise<LocalInvoice[]> {
+export async function listLocalInvoices(limit = 500): Promise<LocalInvoice[]> {
   const db = await getLocalDb();
   return db.getAllAsync<LocalInvoice>(
     `SELECT * FROM invoices ORDER BY updated_at DESC LIMIT ?`,
@@ -267,7 +267,7 @@ export async function listLocalInvoices(limit = 60): Promise<LocalInvoice[]> {
   );
 }
 
-export async function listLocalQuotes(limit = 60): Promise<LocalQuote[]> {
+export async function listLocalQuotes(limit = 500): Promise<LocalQuote[]> {
   const db = await getLocalDb();
   return db.getAllAsync<LocalQuote>(
     `SELECT * FROM quotes ORDER BY updated_at DESC LIMIT ?`,
@@ -275,7 +275,7 @@ export async function listLocalQuotes(limit = 60): Promise<LocalQuote[]> {
   );
 }
 
-export async function listLocalExpenses(limit = 60): Promise<LocalExpense[]> {
+export async function listLocalExpenses(limit = 500): Promise<LocalExpense[]> {
   const db = await getLocalDb();
   return db.getAllAsync<LocalExpense>(
     `SELECT * FROM expenses ORDER BY created_at DESC LIMIT ?`,

@@ -90,7 +90,12 @@ export default function PosScreen() {
   const [prodName, setProdName] = useState("");
   const [prodSku, setProdSku] = useState("");
   const [prodPrice, setProdPrice] = useState("");
+  const [prodCostPrice, setProdCostPrice] = useState("");
   const [prodStock, setProdStock] = useState("10");
+  const [showBulkCalc, setShowBulkCalc] = useState(false);
+  const [bulkOrderTotal, setBulkOrderTotal] = useState("");
+  const [bulkOrderQty, setBulkOrderQty] = useState("");
+  const [visibleCount, setVisibleCount] = useState(30);
 
   // Quick Restock (+ Add Stock Quantity) Sheet
   const [restockProduct, setRestockProduct] = useState<LocalProduct | null>(null);
@@ -116,6 +121,16 @@ export default function PosScreen() {
       p.name.toLowerCase().includes(search.toLowerCase()) ||
       (p.sku || "").toLowerCase().includes(search.toLowerCase())
   );
+  const visibleProducts = filtered.slice(0, visibleCount);
+  const remainingProducts = Math.max(0, filtered.length - visibleProducts.length);
+
+  const parsedUnitPrice = Number(prodPrice.replace(/[^0-9.]/g, "")) || 0;
+  const parsedCostPrice = Number(prodCostPrice.replace(/[^0-9.]/g, "")) || 0;
+  const parsedProfit = parsedUnitPrice - parsedCostPrice;
+  const parsedMarginPct =
+    parsedUnitPrice > 0 && parsedCostPrice > 0
+      ? (parsedProfit / parsedUnitPrice) * 100
+      : null;
 
   const adjustQty = (id: string, delta: number) => {
     setCart((prev) => {
@@ -308,7 +323,11 @@ export default function PosScreen() {
     setProdName("");
     setProdSku("");
     setProdPrice("");
+    setProdCostPrice("");
     setProdStock("10");
+    setShowBulkCalc(false);
+    setBulkOrderTotal("");
+    setBulkOrderQty("");
     setAddModalOpen(true);
   };
 
@@ -317,7 +336,11 @@ export default function PosScreen() {
     setProdName(prod.name || "");
     setProdSku(prod.sku || "");
     setProdPrice(String(prod.unit_price ?? ""));
+    setProdCostPrice(Number(prod.cost_price || 0) > 0 ? String(prod.cost_price) : "");
     setProdStock(String(prod.stock_quantity ?? 0));
+    setShowBulkCalc(false);
+    setBulkOrderTotal("");
+    setBulkOrderQty("");
     setAddModalOpen(true);
   };
 
@@ -350,9 +373,10 @@ export default function PosScreen() {
 
   const handleSaveProduct = async () => {
     const numPrice = Number(prodPrice.replace(/[^0-9.]/g, ""));
+    const numCost = Math.max(0, Number(prodCostPrice.replace(/[^0-9.]/g, "")) || 0);
     const numStock = Math.max(0, Math.round(Number(prodStock.replace(/[^0-9]/g, "")) || 0));
     if (!prodName.trim() || !Number.isFinite(numPrice) || numPrice <= 0) {
-      Alert.alert("Required", "Enter product name and unit price > 0.");
+      Alert.alert("Required", "Enter product name and unit selling price > 0.");
       return;
     }
 
@@ -363,6 +387,7 @@ export default function PosScreen() {
           name: prodName.trim(),
           sku: prodSku.trim() || undefined,
           unitPrice: numPrice,
+          costPrice: numCost,
           currency: user?.baseCurrency || "USD",
           stockQuantity: numStock,
         });
@@ -372,6 +397,7 @@ export default function PosScreen() {
           name: prodName.trim(),
           sku: prodSku.trim() || null,
           unitPrice: numPrice,
+          costPrice: numCost,
           stockQuantity: numStock,
           previousStockQuantity: Number(editingProduct.stock_quantity || 0),
         });
@@ -470,7 +496,10 @@ export default function PosScreen() {
 
         <GlassInput
           value={search}
-          onChangeText={setSearch}
+          onChangeText={(val) => {
+            setSearch(val);
+            setVisibleCount(30);
+          }}
           placeholder="Search products or SKU..."
           style={styles.search}
         />
@@ -479,7 +508,7 @@ export default function PosScreen() {
       {/* Catalog List */}
       <FlatList
         style={{ flex: 1 }}
-        data={filtered}
+        data={visibleProducts}
         keyExtractor={(item) => item.id}
         contentContainerStyle={{
           paddingHorizontal: 16,
@@ -488,6 +517,19 @@ export default function PosScreen() {
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         showsVerticalScrollIndicator={false}
+        ListFooterComponent={
+          remainingProducts > 0 ? (
+            <GlassButton
+              variant="secondary"
+              onPress={() => setVisibleCount((c) => c + 30)}
+              style={{ marginTop: 4, marginBottom: 8, paddingVertical: 10 }}
+            >
+              <Text style={styles.stripPillText}>
+                Load More ({visibleProducts.length} of {filtered.length} shown)
+              </Text>
+            </GlassButton>
+          ) : undefined
+        }
         ListEmptyComponent={
           <GlassCard variant="clear" radius={20} style={styles.emptyBox}>
             <Text style={styles.emptyText}>
@@ -515,6 +557,23 @@ export default function PosScreen() {
                   <Text style={styles.prodPrice}>
                     {item.currency} {Number(item.unit_price).toLocaleString()}
                   </Text>
+                  {Number(item.cost_price || 0) > 0 ? (
+                    <Text style={styles.prodCostMeta}>
+                      Cost {Number(item.cost_price).toLocaleString()} ·{" "}
+                      <Text
+                        style={{
+                          color:
+                            Number(item.unit_price) >= Number(item.cost_price)
+                              ? GlassColors.success
+                              : "#F87171",
+                          fontWeight: "800",
+                        }}
+                      >
+                        {Number(item.unit_price) >= Number(item.cost_price) ? "+" : ""}
+                        {(Number(item.unit_price) - Number(item.cost_price)).toLocaleString()}
+                      </Text>
+                    </Text>
+                  ) : null}
                   <View
                     style={[
                       styles.stockPill,
@@ -880,9 +939,105 @@ export default function PosScreen() {
               <GlassInput
                 value={prodPrice}
                 onChangeText={setProdPrice}
-                placeholder={`Unit Price (${user?.baseCurrency || "USD"}) *`}
+                placeholder={`Unit Selling Price (${user?.baseCurrency || "USD"}) *`}
                 keyboardType="decimal-pad"
               />
+              <View style={{ gap: 6 }}>
+                <GlassInput
+                  value={prodCostPrice}
+                  onChangeText={setProdCostPrice}
+                  placeholder={`Order / Cost Price per Unit (${user?.baseCurrency || "USD"}, optional)`}
+                  keyboardType="decimal-pad"
+                />
+                <Pressable
+                  onPress={() => setShowBulkCalc((v) => !v)}
+                  style={{ alignSelf: "flex-start", paddingVertical: 2 }}
+                >
+                  <Text style={styles.bulkToggleText}>
+                    {showBulkCalc
+                      ? "Hide bulk order cost calculator"
+                      : "Bought in bulk? Calculate unit order cost"}
+                  </Text>
+                </Pressable>
+                {showBulkCalc ? (
+                  <GlassCard variant="clear" radius={14} style={{ padding: 10, gap: 8 }}>
+                    <Text style={styles.label}>BULK ORDER COST CALCULATOR</Text>
+                    <View style={{ flexDirection: "row", gap: 8 }}>
+                      <View style={{ flex: 1 }}>
+                        <GlassInput
+                          value={bulkOrderTotal}
+                          onChangeText={(val) => {
+                            setBulkOrderTotal(val);
+                            const tot = Number(val.replace(/[^0-9.]/g, "")) || 0;
+                            const qty = Number(bulkOrderQty.replace(/[^0-9.]/g, "")) || 0;
+                            if (tot > 0 && qty > 0) {
+                              setProdCostPrice(String(Number((tot / qty).toFixed(2))));
+                            }
+                          }}
+                          placeholder={`Total paid (${user?.baseCurrency || "USD"})`}
+                          keyboardType="decimal-pad"
+                        />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <GlassInput
+                          value={bulkOrderQty}
+                          onChangeText={(val) => {
+                            setBulkOrderQty(val);
+                            const tot = Number(bulkOrderTotal.replace(/[^0-9.]/g, "")) || 0;
+                            const qty = Number(val.replace(/[^0-9.]/g, "")) || 0;
+                            if (tot > 0 && qty > 0) {
+                              setProdCostPrice(String(Number((tot / qty).toFixed(2))));
+                            }
+                          }}
+                          placeholder="Units bought"
+                          keyboardType="number-pad"
+                        />
+                      </View>
+                    </View>
+                    {Number(bulkOrderQty.replace(/[^0-9]/g, "")) > 0 ? (
+                      <Pressable
+                        onPress={() =>
+                          setProdStock(String(Math.round(Number(bulkOrderQty.replace(/[^0-9]/g, "")))))
+                        }
+                        style={styles.quickStockChip}
+                      >
+                        <Text style={styles.quickStockChipText}>
+                          Set Stock Qty to {Math.round(Number(bulkOrderQty.replace(/[^0-9]/g, "")))}
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                  </GlassCard>
+                ) : null}
+
+                {parsedMarginPct !== null ? (
+                  <View
+                    style={
+                      parsedProfit >= 0 ? styles.changeBanner : styles.shortfallBanner
+                    }
+                  >
+                    <Text
+                      style={
+                        parsedProfit >= 0
+                          ? styles.changeBannerLabel
+                          : styles.shortfallLabel
+                      }
+                    >
+                      {parsedProfit >= 0 ? "EST. UNIT PROFIT" : "SELLING BELOW COST"}
+                    </Text>
+                    <Text
+                      style={
+                        parsedProfit >= 0
+                          ? styles.profitVal
+                          : styles.shortfallVal
+                      }
+                    >
+                      {parsedProfit >= 0 ? "+" : ""}
+                      {user?.baseCurrency || "USD"} {parsedProfit.toFixed(2)} (
+                      {parsedMarginPct.toFixed(1)}%)
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
               <GlassInput
                 value={prodStock}
                 onChangeText={setProdStock}
@@ -1088,6 +1243,9 @@ const styles = StyleSheet.create({
   prodName: { color: GlassColors.text, fontSize: 15, fontWeight: "700" },
   prodMetaRow: { flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" },
   prodPrice: { color: GlassColors.accent, fontSize: 13.5, fontWeight: "800" },
+  prodCostMeta: { color: GlassColors.textMuted, fontSize: 11, fontWeight: "600" },
+  bulkToggleText: { color: GlassColors.accent, fontSize: 11.5, fontWeight: "700" },
+  profitVal: { color: GlassColors.success, fontSize: 14, fontWeight: "900" },
   stockPill: {
     paddingHorizontal: 8,
     paddingVertical: 2,

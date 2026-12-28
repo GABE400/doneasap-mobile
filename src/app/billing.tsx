@@ -127,8 +127,16 @@ export default function BillingScreen() {
   const [deletePassword, setDeletePassword] = useState("");
   const [deleting, setDeleting] = useState(false);
 
+  const canManageBilling = entitlement?.canManageBilling !== false;
   const isManagedOnWeb =
     entitlement?.hasAccess && entitlement?.billingProvider === "dodo";
+  const isAccessPass = Boolean(
+    entitlement?.hasAccess &&
+      (entitlement?.billingProvider === "manual" ||
+        entitlement?.status === "comped_forever" ||
+        entitlement?.status === "comped_limited")
+  );
+  const isTrialEligible = !entitlement?.hadPriorSubscription && !entitlement?.hasAccess;
   const isPaywallGate = Boolean(
     user &&
       user.role !== "admin" &&
@@ -138,10 +146,10 @@ export default function BillingScreen() {
   );
 
   useEffect(() => {
-    if (!isManagedOnWeb && isRevenueCatKeyConfigured()) {
+    if (canManageBilling && !isManagedOnWeb && !isAccessPass && isRevenueCatKeyConfigured()) {
       getMobileOfferings().then(setOffering).catch(() => {});
     }
-  }, [isManagedOnWeb]);
+  }, [canManageBilling, isManagedOnWeb, isAccessPass]);
 
   const findMatchingPackage = (tier: string): PurchasesPackage | undefined => {
     const pkgs = offering?.availablePackages || [];
@@ -379,7 +387,27 @@ export default function BillingScreen() {
           ) : null}
         </GlassCard>
 
-        {isManagedOnWeb ? (
+        {!canManageBilling ? (
+          <GlassCard variant="warning" style={styles.card}>
+            <Text style={styles.warnTitle}>Managed by Workspace Owner</Text>
+            <Text style={styles.infoText}>
+              Billing, subscriptions, and payment cards are managed exclusively by your workspace
+              owner. Contact your owner if your plan needs an upgrade or renewal.
+            </Text>
+          </GlassCard>
+        ) : isAccessPass ? (
+          <GlassCard variant="success" style={styles.card}>
+            <Text style={styles.infoTitle}>
+              {entitlement?.status === "comped_forever"
+                ? "Free Forever Access Pass"
+                : "Active Access Pass"}
+            </Text>
+            <Text style={styles.infoText}>
+              Your workspace is unlocked via an administrative access pass with zero recurring
+              billing on mobile or web.
+            </Text>
+          </GlassCard>
+        ) : isManagedOnWeb ? (
           <GlassCard variant="success" style={styles.card}>
             <Text style={styles.infoTitle}>Managed on Web (doneasap.app)</Text>
             <Text style={styles.infoText}>
@@ -420,8 +448,12 @@ export default function BillingScreen() {
 
             {MOBILE_PLAN_SPECS.map((plan) => {
               const matchedPkg = findMatchingPackage(plan.tier);
+              const isSameActiveTier =
+                Boolean(entitlement?.hasAccess) && entitlement?.planTier === plan.tier;
               const isCurrent =
-                entitlement?.hasAccess && entitlement?.planTier === plan.tier;
+                isSameActiveTier &&
+                (!entitlement?.billingCycle || entitlement.billingCycle === cycle);
+              const isCycleSwitch = isSameActiveTier && !isCurrent;
               const priceDisplay = matchedPkg
                 ? matchedPkg.product.priceString
                 : cycle === "annual"
@@ -449,7 +481,13 @@ export default function BillingScreen() {
                       <Text style={styles.priceSub}>billed {plan.annualTotal}</Text>
                     ) : null}
                   </View>
-                  <Text style={styles.trialHint}>$0 today · 7-day free trial</Text>
+                  <Text style={styles.trialHint}>
+                    {isTrialEligible
+                      ? "$0 today · 7-day free trial"
+                      : cycle === "annual"
+                      ? `Billed ${plan.annualTotal} · Save 20%`
+                      : `Billed ${plan.monthlyUsd}/mo · Cancel anytime`}
+                  </Text>
 
                   <View style={{ gap: 7, marginVertical: 8 }}>
                     {plan.features.map((f, idx) => (
@@ -483,7 +521,13 @@ export default function BillingScreen() {
                           adjustsFontSizeToFit
                           minimumFontScale={0.85}
                         >
-                          {isCurrent ? "Current Active Plan" : `Start 7-Day Trial · ${plan.name}`}
+                          {isCurrent
+                            ? "Current Active Plan"
+                            : isCycleSwitch
+                            ? `Switch to ${cycle === "annual" ? "Annual (-20%)" : "Monthly"}`
+                            : isTrialEligible
+                            ? `Start 7-Day Trial · ${plan.name}`
+                            : `Switch to ${plan.name}`}
                         </Text>
                       </>
                     )}

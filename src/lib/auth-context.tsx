@@ -25,12 +25,15 @@ export interface MobileUser {
 export interface MobileEntitlement {
   accessMode: "active" | "read_only" | "activation_required";
   hasAccess: boolean;
+  canManageBilling?: boolean;
   planName: string;
   planTier: string;
+  billingCycle?: "monthly" | "annual" | null;
   billingProvider: "dodo" | "revenuecat" | "manual" | null;
   revenuecatStore: string | null;
   status: string | null;
   daysRemaining: number | null;
+  hadPriorSubscription?: boolean;
 }
 
 interface AuthContextValue {
@@ -99,15 +102,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       const res = await apiFetch<any>("/api/billing/status");
       if (res.ok && res.data) {
+        const sub = res.data.subscription;
+        const subStatus = String(sub?.status || "").toLowerCase();
+        const hadPriorSubscription = Boolean(
+          sub?.trialEndsAt ||
+            sub?.hasDodoSubscription ||
+            sub?.billingProvider ||
+            ["active", "trialing", "cancelled", "canceled", "expired", "past_due"].includes(
+              subStatus
+            )
+        );
         const nextEnt: MobileEntitlement = {
           accessMode: res.data.accessMode || "activation_required",
           hasAccess: Boolean(res.data.hasAccess),
+          canManageBilling: res.data.canManageBilling !== false,
           planName: res.data.plan?.name || "Starter",
           planTier: res.data.plan?.id || "starter",
-          billingProvider: res.data.subscription?.billingProvider || null,
-          revenuecatStore: res.data.subscription?.revenuecatStore || null,
-          status: res.data.subscription?.status || null,
-          daysRemaining: res.data.subscription?.daysRemaining ?? null,
+          billingCycle:
+            sub?.billingCycle === "annual" || sub?.billingCycle === "monthly"
+              ? sub.billingCycle
+              : null,
+          billingProvider: sub?.billingProvider || null,
+          revenuecatStore: sub?.revenuecatStore || null,
+          status: sub?.status || null,
+          daysRemaining: sub?.daysRemaining ?? null,
+          hadPriorSubscription,
         };
         setEntitlement(nextEnt);
         await setSyncMeta("cached_entitlement_json", JSON.stringify(nextEnt)).catch(() => {});
